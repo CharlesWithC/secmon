@@ -50,14 +50,14 @@ fn handle_simple_command(args: &[String]) -> Result<bool> {
                     let keypair = Builder::new(NOISE_PATTERN.parse().unwrap())
                         .generate_keypair()
                         .unwrap();
-                    println!("Private: {}", Key::from(keypair.private));
-                    println!("Public: {}", Key::from(keypair.public));
+                    println!("prv: {}", Key::from(keypair.private));
+                    println!("pub: {}", Key::from(keypair.public));
                     Ok(true)
                 }
                 "psk" => {
                     let mut buf = [0u8; NOISE_KEYLEN];
                     getrandom::fill(&mut buf).expect("Failed to fill random buffer");
-                    println!("Preshared: {}", Key::from(buf));
+                    println!("psk: {}", Key::from(buf));
                     Ok(true)
                 }
                 kt => {
@@ -83,6 +83,21 @@ fn launch(args: &[String]) -> Result<()> {
             }
 
             let socket_path = get_socket_path();
+            let lock_path = format!("{socket_path}.lock");
+            let lock = fs::OpenOptions::new()
+                .create(true)
+                .truncate(false)
+                .write(true)
+                .open(&lock_path)?;
+            match lock.try_lock() {
+                Ok(()) => {}
+                Err(fs::TryLockError::WouldBlock) => {
+                    bail!("Unable to lock {lock_path}: Socket is in use by another process");
+                }
+                Err(fs::TryLockError::Error(e)) => {
+                    bail!("Unable to lock {lock_path}: {e}");
+                }
+            }
             if fs::exists(&socket_path)
                 .map_err(|e| anyhow!("Unable to access {socket_path}: {e}"))?
             {

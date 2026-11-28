@@ -34,7 +34,7 @@ pub fn main_daemon(socket_path: String) -> Result<()> {
 
     let listener_remote =
         TcpListener::bind((*ip, *port)).map_err(|e| anyhow!("Unable to bind {ip}:{port}: {e}"))?;
-    println!("Listening on {ip}:{port} for nodes");
+    println!("Listening on {ip}:{port} for remote nodes");
 
     let hub_state: HubStateMutex =
         Arc::new(Mutex::new((0, HubNodes::new(), SubscribedClients::new())));
