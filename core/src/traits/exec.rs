@@ -95,7 +95,7 @@ impl CommandExec for process::Command {
     /// Executes command in a child process, waits for output with an optional timeout, and returns output.
     ///
     /// Note: If child is timeout-killed, then result is an Ok. Error is only used when there is an error
-    /// executing the command (rather than, the command does not compelte successfully).
+    /// executing the command (rather than, the command does not complete successfully).
     fn run(self, timeout: Option<Duration>) -> Result<ExecResult, String> {
         let (mut child, mut reader) = self.stream()?;
 

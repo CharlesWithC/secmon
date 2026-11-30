@@ -24,7 +24,7 @@ pub fn get_sessions() -> Result<Vec<Session>, String> {
         // `gnuwho` exists
         res_who = result;
     } else {
-        // `gnuwho` does not exist (or forwhatever reason we cannot execute it)
+        // `gnuwho` does not exist (or for whatever reason we cannot execute it)
         let mut command = Command::new("who");
         command.args(["-w"]).env("LC_ALL", "C.UTF-8");
         res_who = command.run(None)?;

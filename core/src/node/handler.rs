@@ -142,6 +142,10 @@ pub fn handle_command(
 ) -> Result<()> {
     match command {
         Request::NodeState => {
+            #[cfg(feature = "fault-injection")]
+            // simulate slow serialized response, which blocks serialized command execution
+            thread::sleep(Duration::from_secs(15));
+
             let node_state = node_state_mutex.lock().unwrap();
             sw_s.send(Response::NodeState(node_state.clone()))?;
         }

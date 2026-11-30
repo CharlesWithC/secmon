@@ -8,9 +8,7 @@ This package contains definitions of all models, traits and methods, which are p
 
 Modify and copy [`config.toml`](./src/config.toml) to `~/.config/secmon/config.toml` or `/etc/secmon/config.toml`, or use `-c /path/to/config.toml` at launch time.
 
-Start `hub` daemon with `secmon hub`.
-
-Start `node` daemon with `secmon node`.
+Start daemon with `secmon <hub|node>`.
 
 The following commands can be used on the `hub` server:
 
@@ -39,7 +37,7 @@ Details about the implementation can be found in [`crypto.rs`](./src/crypto.rs).
 
 ## Notes
 
-`hub` does not monitor its own resources, and so a separate `node` should be launched on the same server as `hub`.
+`hub` does not monitor its own resources, so a separate `node` should be launched on the same server as `hub`.
 
 Nodes check `who` and `wg` every second, and watch for changes on `auth` with `journalctl -f`, and update `hub` atomically once something changes.
 

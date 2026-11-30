@@ -1,0 +1,9 @@
+#!/bin/sh
+set -e
+
+cargo test
+
+command -v typos >/dev/null || { echo "missing binaries for typo check: cargo install typos-cli --locked"; exit 1; }
+typos
+cargo fmt --all -- --check
+cargo clippy --workspace --all-targets --all-features -- -D warnings

@@ -45,7 +45,7 @@ pub fn main() -> Result<()> {
                 noise: None,
             };
 
-            // noise protocol handeshake
+            // noise protocol handshake
             let noise_config = &get_config!(node).noise;
             if noise_config.enable {
                 let mut noise = snow::Builder::new(NOISE_PATTERN.parse()?)
@@ -193,7 +193,7 @@ pub fn main() -> Result<()> {
                         thread::sleep(Duration::from_secs(1));
                     }
 
-                    // `sw_s` is dropped when thread teminates on `terminate_flag`
+                    // `sw_s` is dropped when thread terminates on `terminate_flag`
                 });
             }
 

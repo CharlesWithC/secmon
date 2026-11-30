@@ -157,7 +157,7 @@ impl<S: IOSerialized> IOSerialized for NoisyStream<S> {
         }
         if n_chunks * NOISE_CHUNK_SIZE > limit {
             // note: when calling `read_upto` directly,
-            // limit should be a tigher bound than `NOISE_MAX_CHUNK * NOISE_CHUNK_SIZE`
+            // limit should be a tighter bound than `NOISE_MAX_CHUNK * NOISE_CHUNK_SIZE`
             return Err(std::io::Error::new(
                 std::io::ErrorKind::FileTooLarge,
                 format!(

@@ -22,3 +22,17 @@ snow = "0.10.0"
 toml = "1.1.8"
 users = "0.11.0"
 wait-timeout = "0.2.1"
+
+[dev-dependencies]
+secmon = { path = ".", features = ["fault-injection"] }  # enable fault-injection for tests
+cargo-husky = { version = "1", features = ["user-hooks"] }
+
+[features]
+fault-injection = []    # for testing purposes
+
+[lib]
+test = false            # disable non-existent unit tests
+doctest = false         # disable non-existent doc tests
+[[bin]]
+name = "secmon"
+test = false            # disable non-existent unit tests

@@ -96,7 +96,7 @@ fn default_timezone() -> Tz {
         .unwrap_or(chrono_tz::UTC)
 }
 
-/// Helper function to deseralize timezone.
+/// Helper function to deserialize timezone.
 ///
 /// If timezone is empty, this overwrites it with default timezone.
 ///

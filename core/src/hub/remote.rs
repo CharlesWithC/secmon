@@ -511,7 +511,7 @@ fn thread_cleanup(hub_state: HubStateMutex, cleanup_state: CleanupStateMutex) {
     }
 }
 
-/// Main function listening for incoming remote node connnections.
+/// Main function listening for incoming remote node connections.
 ///
 /// This is a blocking function and does not exit unless interrupted.
 pub fn main(listener: TcpListener, hub_state: HubStateMutex) {

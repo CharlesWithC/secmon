@@ -320,7 +320,7 @@ where
         .collect())
 }
 
-/// Helper function to deserailize `[v]` list as `{v: idx}` btree.
+/// Helper function to deserialize `[v]` list as `{v: idx}` btree.
 ///
 /// Note: Only first entry is taken for duplicate entries.
 fn list_to_btree<'de, D, V>(deserializer: D) -> Result<BTreeMap<V, usize>, D::Error>
