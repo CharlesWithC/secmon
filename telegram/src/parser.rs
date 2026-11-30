@@ -209,7 +209,11 @@ pub fn parse_result(
     response: &Response,
 ) -> Result<(String, Option<TempDir>, Option<PathBuf>)> {
     match response {
-        Response::Result { status, output } => {
+        Response::Result {
+            serial: _,
+            status,
+            output,
+        } => {
             let mut ret = format!("<b>{}</b> (<code>{}</code>)\n", node.hostname, node.address);
             let mut tempdir: Option<TempDir> = None;
             let mut path: Option<PathBuf> = None;

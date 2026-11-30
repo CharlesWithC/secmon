@@ -24,7 +24,9 @@ pub type ChannelPacket = (Request, Sender<Response>, SystemTime);
 /// `Sender<ChannelPacket>` is a long-living channel to send local commands to.
 ///
 /// This is as if telling someone your mail carrier's name who would deliver mails to you.
-pub type HubNodes = Vec<(Node, Sender<ChannelPacket>)>;
+///
+/// Note: When node disconnects, channel will be set to `None`, before grace period passes and node is removed.
+pub type HubNodes = Vec<(Node, Option<Sender<ChannelPacket>>)>;
 /// Represents a vector of subscribed clients.
 ///
 /// Client adds a Sender here and retains the Receiver to receive updates.

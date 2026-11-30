@@ -18,7 +18,13 @@ pub enum Request {
     ///
     /// If `stream=true`, then `ResultStream` will be responded for each line of output, until
     /// command completes and a non-pending status with empty line data is returned.
-    Execute { command_label: String, stream: bool },
+    ///
+    /// Note: `serial` set by client is ignored, as hub tracks serial centrally.
+    Execute {
+        serial: u32,
+        command_label: String,
+        stream: bool,
+    },
 }
 
 impl fmt::Display for Request {
@@ -26,12 +32,13 @@ impl fmt::Display for Request {
         match self {
             Self::NodeState => write!(f, "Request::NodeState"),
             Self::Execute {
+                serial,
                 command_label,
                 stream,
             } => {
                 write!(
                     f,
-                    "Request::Execute(command_label={command_label:?}, stream={stream})",
+                    "Request::Execute(serial={serial}, command_label={command_label:?}, stream={stream})",
                 )
             }
         }
@@ -54,9 +61,9 @@ pub enum Response {
         group: Option<String>,
     },
 
-    /// Full node state of all stored data
+    /// Full node state of all stored data, in response to `Request::NodeState`.
     ///
-    /// Note: This may only be requested by a `Command`.
+    /// Note: This may only be requested by `Request::NodeState`.
     NodeState(NodeState),
 
     /// Atomic update of node state, including tracked but not stored data
@@ -64,20 +71,25 @@ pub enum Response {
     /// Note: This is sent automatically and may not be requested manually.
     NodeUpdate(NodeUpdate),
 
-    /// Full result of executing a command
+    /// Full result of executing a command, in response to `Request::Execute`.
     ///
     /// Note: The result is only returned when the command completes.
     /// `ResultStatus` should not be `Pending` as streaming is not enabled.
     Result {
+        serial: u32,
         status: ResultStatus,
         output: String,
     },
 
-    /// Partial result of executing a command
+    /// Partial result of executing a command, in response to `Request::Execute`.
     ///
     /// Note: `ResultStatus` is `Pending` until the command completes, where
     /// an empty `Line` along with either `Success` or `Failure` is returned.
-    ResultStream { status: ResultStatus, line: String },
+    ResultStream {
+        serial: u32,
+        status: ResultStatus,
+        line: String,
+    },
 }
 
 /// Status of a streamed result
@@ -116,13 +128,24 @@ impl fmt::Display for Response {
             ),
             Self::NodeState(node_state) => write!(f, "Response::{node_state}",),
             Self::NodeUpdate(update) => write!(f, "Response::{update}",),
-            Self::Result { status, output } => {
-                write!(f, "Response::Result(status={status:?}, output={output:?})",)
-            }
-            Self::ResultStream { status, line } => {
+            Self::Result {
+                serial,
+                status,
+                output,
+            } => {
                 write!(
                     f,
-                    "Response::ResultStream(status={status:?}, line={line:?})",
+                    "Response::Result(serial={serial}, status={status:?}, output={output:?})",
+                )
+            }
+            Self::ResultStream {
+                serial,
+                status,
+                line,
+            } => {
+                write!(
+                    f,
+                    "Response::ResultStream(serial={serial}, status={status:?}, line={line:?})",
                 )
             }
         }

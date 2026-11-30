@@ -14,6 +14,7 @@ use secmon::traits::exec::{ChildWait, CommandExec, ExecResult};
 /// Handles raw command execution.
 fn handle_exec_command(
     sw_s: &Sender<Response>,
+    serial: u32,
     command: process::Command,
     stream: bool,
 ) -> Result<()> {
@@ -34,6 +35,7 @@ fn handle_exec_command(
                     status: _,
                     output,
                 } => Response::Result {
+                    serial,
                     status: ResultStatus::Timeout,
                     output,
                 },
@@ -42,6 +44,7 @@ fn handle_exec_command(
                     status,
                     output,
                 } if status.success() => Response::Result {
+                    serial,
                     status: ResultStatus::Success,
                     output,
                 },
@@ -50,11 +53,13 @@ fn handle_exec_command(
                     status: _,
                     output,
                 } => Response::Result {
+                    serial,
                     status: ResultStatus::Failure,
                     output,
                 },
             },
             Err(error) => Response::Result {
+                serial,
                 status: ResultStatus::Failure,
                 output: error,
             },
@@ -63,10 +68,12 @@ fn handle_exec_command(
         macro_rules! stream_failure {
             ( $sw_s:expr, $err:expr ) => {{
                 sw_s.send(Response::ResultStream {
+                    serial,
                     status: ResultStatus::Pending,
                     line: $err,
                 })?;
                 sw_s.send(Response::ResultStream {
+                    serial,
                     status: ResultStatus::Failure,
                     line: String::from(""),
                 })?;
@@ -84,6 +91,7 @@ fn handle_exec_command(
 
                     for line in buf_reader.lines().map_while(Result::ok) {
                         t_sw_s.send(Response::ResultStream {
+                            serial,
                             status: ResultStatus::Pending,
                             line,
                         })?;
@@ -96,18 +104,18 @@ fn handle_exec_command(
 
                 // note: it is possible that stream breaks before child exits, such as
                 //       when the connection is broken; we still wait for child to finish
-                //       before accepting next command; thus, only one child process for
-                //       commands may be spawned at a time
 
                 t.join().unwrap()?; // wait for thread to complete
 
                 match result {
                     Ok(result) => match result.timeout_kill {
                         true => sw_s.send(Response::ResultStream {
+                            serial,
                             status: ResultStatus::Timeout,
                             line: String::from(""),
                         })?,
                         false => sw_s.send(Response::ResultStream {
+                            serial,
                             status: match result.status.success() {
                                 true => ResultStatus::Success,
                                 false => ResultStatus::Failure,
@@ -137,8 +145,9 @@ pub fn handle_command(
             let node_state = node_state_mutex.lock().unwrap();
             sw_s.send(Response::NodeState(node_state.clone()))?;
         }
-        Request::Execute {
-            command_label,
+        &Request::Execute {
+            serial,
+            ref command_label,
             stream,
         } => {
             let node_config = get_config!(node);
@@ -147,10 +156,14 @@ pub fn handle_command(
                     Some(parts) => {
                         let mut command = process::Command::new(parts[0].as_str());
                         command.args(parts[1..].to_vec());
-                        handle_exec_command(sw_s, command, *stream)?;
+
+                        let sw_s = sw_s.clone();
+                        thread::spawn(move || handle_exec_command(&sw_s, serial, command, stream));
+                        // we use channel to mux results into tcp stream, and serial to identify result
                     }
                     None => {
                         sw_s.send(Response::Result {
+                            serial,
                             status: ResultStatus::Failure,
                             output: format!("Failed to parse command for '{command_label}'"),
                         })?;
@@ -158,6 +171,7 @@ pub fn handle_command(
                 },
                 None => {
                     sw_s.send(Response::Result {
+                        serial,
                         status: ResultStatus::Failure,
                         output: format!("'{command_label}' is not an allowed command"),
                     })?;

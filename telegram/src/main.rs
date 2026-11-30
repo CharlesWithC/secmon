@@ -103,6 +103,9 @@ fn handle_message(
                 "list" | "-" => utils::list_nodes()?,
                 query => utils::find_nodes((*query).to_owned())?,
             };
+            if nodes.is_empty() {
+                send_message(Some(format!("No node can be identified by {query:?}")));
+            }
             secmon::utils::sort_nodes(&mut nodes, get_config!(client));
 
             if label.is_empty() {
@@ -123,6 +126,7 @@ fn handle_message(
                 }
 
                 let command = Request::Execute {
+                    serial: 0,
                     command_label,
                     stream: false,
                 };

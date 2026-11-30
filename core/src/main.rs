@@ -27,7 +27,6 @@ Utility commands:
 
   <node> can be serial, address, hostname. \"-\" refers to all connected nodes.
   <group> takes precedence if individual <node> can be identified by group name.
-  Due to sync design, each node can only handle one command at a time.
 
 Options:
   {GENERIC_OPTIONS}"

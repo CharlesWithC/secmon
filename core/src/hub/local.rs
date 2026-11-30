@@ -54,8 +54,17 @@ fn handle_raw_command(
     let (_, ref nodes, _) = *guard;
 
     if let Some((_, sender)) = nodes.iter().find(|(node, _)| node.serial == serial) {
+        if sender.is_none() {
+            stream.write(&ClientResponse::Error("Node has disconnected".to_owned()))?;
+            return Ok(());
+        }
+
         let (resp_s, resp_r) = unbounded::<Response>();
-        if let Err(e) = sender.send((command, resp_s, expire_time)) {
+        if let Err(e) = sender
+            .as_ref()
+            .unwrap()
+            .send((command, resp_s, expire_time))
+        {
             drop(guard);
             stream.write(&ClientResponse::Error(format!("{e}")))?;
             return Ok(());

@@ -20,6 +20,7 @@ Client 2 <-----------| |-----------> Node 2
 
 - collects data and updates hub atomically on changed data
 - responds to commands from hub (possibly streaming result), such as executing an allowed shell command
+- supports multiplexed command execution, i.e. running multiple commands with real-time streaming results in parallel
 
 `client` is the terminal client, it:
 

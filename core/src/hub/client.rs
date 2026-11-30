@@ -156,7 +156,11 @@ fn exec_command(stream: &mut UnixStream, node: &Node, command: Request) -> Resul
                 // use centralized streaming response detection to ensure consistency
                 let is_streaming = secmon::utils::is_streaming_response(&raw_resp);
                 match raw_resp {
-                    Response::ResultStream { status, line } => match status {
+                    Response::ResultStream {
+                        serial: _, // serial only applies to hub-node
+                        status,
+                        line,
+                    } => match status {
                         ResultStatus::Pending => {
                             println!("{line}");
                         }
@@ -171,7 +175,11 @@ fn exec_command(stream: &mut UnixStream, node: &Node, command: Request) -> Resul
                             println!("{}: {}", "Done".bold(), "Failure".red().bold());
                         }
                     },
-                    Response::Result { status: _, output } => {
+                    Response::Result {
+                        serial: _, // serial only applies to hub-node
+                        status: _,
+                        output,
+                    } => {
                         println!("{output}");
                         println!("{}: {}", "Done".bold(), "Generic Failure".red().bold());
                     }
@@ -219,6 +227,7 @@ pub fn main(command: String, stream: &mut UnixStream) -> Result<()> {
             let command = match label.is_empty() {
                 true => None,
                 false => Some(Request::Execute {
+                    serial: 0, // remote shall replace this serial
                     command_label: label.join(" "),
                     stream: true,
                 }),
@@ -226,6 +235,9 @@ pub fn main(command: String, stream: &mut UnixStream) -> Result<()> {
 
             let resp = stream.read::<ClientResponse>()?;
             let mut nodes = match_strict!(resp, ClientResponse::Nodes(nodes), nodes);
+            if nodes.is_empty() {
+                return Err(anyhow!("No node can be identified by {query:?}"));
+            }
             secmon::utils::sort_nodes(&mut nodes, get_config!(client));
             for (i, node) in nodes.into_iter().filter(|node| node.connected).enumerate() {
                 if i != 0 {
