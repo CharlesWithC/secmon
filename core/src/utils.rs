@@ -76,10 +76,11 @@ where
 
 /// Returns the socket path that should be used for client communication.
 pub fn get_socket_path() -> String {
-    match get_current_uid() {
+    let default = match get_current_uid() {
         0 => "/run/secmon.sock".to_owned(),
         uid => format!("/run/user/{uid}/secmon.sock"),
-    }
+    };
+    get_env_var_strict("SECMON_SOCK", Some(default))
 }
 
 /// Returns whether a hub-node response is a partial response that will have subsequent streaming response.

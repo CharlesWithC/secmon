@@ -34,8 +34,8 @@ const USAGE: &str = const_format::formatcp!(
   Unlike core cli client, remote command execution here does not stream result,
   and so the bot may appear to stall when remotely executing a slow command.
 
-  Options:
-    {GENERIC_OPTIONS}"
+Options:
+  {GENERIC_OPTIONS}"
 );
 
 /// Returns a `Bot` with static lifetime.

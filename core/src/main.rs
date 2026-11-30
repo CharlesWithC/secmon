@@ -87,7 +87,8 @@ fn launch(args: &[String]) -> Result<()> {
                 .create(true)
                 .truncate(false)
                 .write(true)
-                .open(&lock_path)?;
+                .open(&lock_path)
+                .map_err(|e| anyhow!("Unable to lock {lock_path}: {e}"))?;
             match lock.try_lock() {
                 Ok(()) => {}
                 Err(fs::TryLockError::WouldBlock) => {
