@@ -1,4 +1,4 @@
-use anyhow::{Result, anyhow};
+use anyhow::{Result, anyhow, bail};
 use crossbeam_channel::{bounded, unbounded};
 use std::net::{Shutdown, TcpStream};
 use std::sync::{Arc, Mutex};
@@ -86,9 +86,7 @@ pub fn main() -> Result<()> {
                 watchdog_tx.send(())?; // send watchdog signal once handshake is done
 
                 if !noise.is_handshake_finished() {
-                    return Err(anyhow::anyhow!(
-                        "Failed to complete noise protocol handshake"
-                    ));
+                    bail!("Failed to complete noise protocol handshake");
                 }
 
                 stream.noise = Some(Arc::new(NoiseShared {
@@ -120,9 +118,7 @@ pub fn main() -> Result<()> {
                     reconnect_wait = 100;
                 }
                 _ => {
-                    return Err(anyhow::anyhow!(
-                        "Failed to complete noise protocol handshake"
-                    ));
+                    bail!("Failed to complete noise protocol handshake");
                 }
             }
 
@@ -264,7 +260,7 @@ pub fn main() -> Result<()> {
         if let Err(e) = result {
             if !node_config.reconnect {
                 // if no reconnect, then propagate error
-                return Err(anyhow!("Error communicating with hub: {e}"));
+                bail!("Error communicating with hub: {e}");
             } else if last_connect_successful {
                 // otherwise, print error here and reconnect
                 eprintln!("Error communicating with hub: {e}");

@@ -1,5 +1,4 @@
 use anyhow::{Result, anyhow, bail};
-use snow::Builder;
 use std::fs;
 use std::{env, process};
 
@@ -7,8 +6,9 @@ mod hub;
 mod node;
 use secmon::GENERIC_OPTIONS;
 use secmon::config::{CONFIG, get_config};
-use secmon::crypto::{Key, NOISE_KEYLEN, NOISE_PATTERN};
-use secmon::utils::{get_socket_path, init_from_generic_args, sanitize_generic_args};
+use secmon::utils::{
+    gen_keypair, gen_psk, get_socket_path, init_from_generic_args, sanitize_generic_args,
+};
 
 const USAGE: &str = const_format::formatcp!(
     "Usage:
@@ -46,17 +46,14 @@ fn handle_simple_command(args: &[String]) -> Result<bool> {
                 .as_str()
             {
                 "pair" => {
-                    let keypair = Builder::new(NOISE_PATTERN.parse().unwrap())
-                        .generate_keypair()
-                        .unwrap();
-                    println!("prv: {}", Key::from(keypair.private));
-                    println!("pub: {}", Key::from(keypair.public));
+                    let (private, public) = gen_keypair();
+                    println!("prv: {}", private);
+                    println!("pub: {}", public);
                     Ok(true)
                 }
                 "psk" => {
-                    let mut buf = [0u8; NOISE_KEYLEN];
-                    getrandom::fill(&mut buf).expect("Failed to fill random buffer");
-                    println!("psk: {}", Key::from(buf));
+                    let psk = gen_psk();
+                    println!("psk: {}", psk);
                     Ok(true)
                 }
                 kt => {
@@ -129,9 +126,7 @@ fn launch(args: &[String]) -> Result<()> {
             if !fs::exists(&socket_path)
                 .map_err(|e| anyhow!("Unable to access {socket_path}: {e}"))?
             {
-                return Err(anyhow!(
-                    "{socket_path} does not exist, is hub daemon running?"
-                ));
+                bail!("{socket_path} does not exist, is hub daemon running?");
             }
 
             crate::hub::main_client(command, socket_path)?;

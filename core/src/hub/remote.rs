@@ -1,10 +1,10 @@
-use anyhow::{Result, anyhow};
+use anyhow::{Result, anyhow, bail};
 use crossbeam_channel::{Receiver, Sender, bounded, unbounded};
 use std::collections::HashMap;
 use std::net::{Shutdown, SocketAddr, TcpListener, TcpStream};
 use std::sync::{Arc, Condvar, Mutex};
 use std::thread;
-use std::time::{Duration, SystemTime, UNIX_EPOCH};
+use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
 
 use secmon::config::{CONFIG, get_config};
 use secmon::crypto::{
@@ -223,9 +223,7 @@ fn thread_main(stream: TcpStream, hub_state: &HubStateMutex) -> Result<()> {
         watchdog_tx.send(())?; // send watchdog signal once handshake is done
 
         if !noise.is_handshake_finished() {
-            return Err(anyhow::anyhow!(
-                "Failed to complete noise protocol handshake"
-            ));
+            bail!("Failed to complete noise protocol handshake");
         }
 
         if noise_config.use_whitelist {
@@ -263,9 +261,7 @@ fn thread_main(stream: TcpStream, hub_state: &HubStateMutex) -> Result<()> {
         if let Some(wanted) = wanted_hostname
             && wanted != hostname
         {
-            return Err(anyhow::anyhow!(
-                "{address} claims to be {hostname}, but is whitelisted as {wanted}"
-            ));
+            bail!("{address} claims to be {hostname}, but is whitelisted as {wanted}");
         }
 
         (serial, cmd_receiver) = handle_new_node(&address, &hostname, &group, hub_state);
@@ -283,9 +279,7 @@ fn thread_main(stream: TcpStream, hub_state: &HubStateMutex) -> Result<()> {
             }
         }
     } else {
-        return Err(anyhow::anyhow!(
-            "Invalid initial response: Should be Response::Connect"
-        ));
+        bail!("Invalid initial response: Should be Response::Connect");
     }
 
     // ack with node hostname to confirm connection establishment
@@ -489,7 +483,7 @@ fn thread_main(stream: TcpStream, hub_state: &HubStateMutex) -> Result<()> {
 /// This is a blocking function and does not exit unless interrupted.
 fn thread_cleanup(hub_state: HubStateMutex, cleanup_state: CleanupStateMutex) {
     loop {
-        let now = SystemTime::now();
+        let now = Instant::now();
         let mut expired: Vec<u32> = Vec::new();
 
         cleanup_state.lock().unwrap().retain(|(serial, expire)| {
@@ -549,7 +543,7 @@ pub fn main(listener: TcpListener, hub_state: HubStateMutex) {
                             node.connected = false;
                             node_cleanup.lock().unwrap().push((
                                 node.serial,
-                                SystemTime::now()
+                                Instant::now()
                                     + Duration::from_secs(get_config!(hub).disconnect_grace_period),
                             ));
                         }

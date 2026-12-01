@@ -5,7 +5,7 @@ use serde::{Deserialize, Serialize};
 use std::fmt;
 use std::net::SocketAddr;
 use std::sync::{Arc, Mutex};
-use std::time::SystemTime;
+use std::time::{Instant, SystemTime};
 
 use crate::models::node::{NodeUpdate, Sessions, WgPeers};
 use crate::models::packet::{Request, Response};
@@ -37,7 +37,7 @@ pub type HubNodes = Vec<(Node, Option<Sender<ChannelPacket>>)>;
 pub type SubscribedClients = Vec<Sender<(u32, NodeUpdate)>>;
 pub type HubState = (u32, HubNodes, SubscribedClients); // (counter, nodes, subscribers)
 pub type HubStateMutex = Arc<Mutex<HubState>>;
-pub type CleanupStateMutex = Arc<Mutex<Vec<(u32, SystemTime)>>>; // (serial, expire-time)
+pub type CleanupStateMutex = Arc<Mutex<Vec<(u32, Instant)>>>; // (serial, expire-time)
 
 /// Instance of a node
 #[derive(Debug, Serialize, Deserialize, Clone)]

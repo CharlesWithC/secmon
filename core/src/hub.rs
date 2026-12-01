@@ -34,6 +34,7 @@ pub fn main_daemon(socket_path: String) -> Result<()> {
 
     let listener_remote =
         TcpListener::bind((*ip, *port)).map_err(|e| anyhow!("Unable to bind {ip}:{port}: {e}"))?;
+    let port = listener_remote.local_addr()?.port(); // handle system assigned port when `bind_port=0`
     println!("Listening on {ip}:{port} for remote nodes");
 
     let hub_state: HubStateMutex =

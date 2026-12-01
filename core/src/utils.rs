@@ -1,6 +1,7 @@
 use anyhow::{Result, anyhow, bail};
 use crossbeam_channel::Receiver;
 use serde::de::DeserializeOwned;
+use snow::Builder;
 use std::cmp::Ordering;
 use std::fs::{self, File};
 use std::io::{self, BufRead};
@@ -12,9 +13,25 @@ use std::{env, process, thread};
 use users::get_current_uid;
 
 use crate::config::{ClientConfig, NodeOrderKey};
+use crate::crypto::{Key, NOISE_KEYLEN, NOISE_PATTERN};
 use crate::logging::vprintln;
 use crate::models::hub::Node;
 use crate::models::packet::{Response, ResultStatus};
+
+/// Generates and returns a pair of (private, public) key.
+pub fn gen_keypair() -> (Key, Key) {
+    let keypair = Builder::new(NOISE_PATTERN.parse().unwrap())
+        .generate_keypair()
+        .unwrap();
+    (Key::from(keypair.private), Key::from(keypair.public))
+}
+
+/// Generates and returns a preshared key.
+pub fn gen_psk() -> Key {
+    let mut buf = [0u8; NOISE_KEYLEN];
+    getrandom::fill(&mut buf).expect("Failed to fill random buffer");
+    Key::from(buf)
+}
 
 /// Returns the human-friendly length for a `Result<Vec<_>>` value.
 ///

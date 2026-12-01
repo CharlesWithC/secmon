@@ -1,4 +1,4 @@
-use anyhow::{Result, anyhow};
+use anyhow::{Result, anyhow, bail};
 use chrono::DateTime;
 use chrono::offset::Local;
 use colored::Colorize;
@@ -236,7 +236,7 @@ pub fn main(command: String, stream: &mut UnixStream) -> Result<()> {
             let resp = stream.read::<ClientResponse>()?;
             let mut nodes = match_strict!(resp, ClientResponse::Nodes(nodes), nodes);
             if nodes.is_empty() {
-                return Err(anyhow!("No node can be identified by {query:?}"));
+                bail!("No node can be identified by {query:?}");
             }
             secmon::utils::sort_nodes(&mut nodes, get_config!(client));
             for (i, node) in nodes.into_iter().filter(|node| node.connected).enumerate() {

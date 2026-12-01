@@ -144,6 +144,7 @@ pub fn handle_command(
         Request::NodeState => {
             #[cfg(feature = "fault-injection")]
             // simulate slow serialized response, which blocks serialized command execution
+            // no other tests request `NodeState` response, so we can mess it up safely
             thread::sleep(Duration::from_secs(15));
 
             let node_state = node_state_mutex.lock().unwrap();
