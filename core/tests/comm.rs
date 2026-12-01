@@ -1,6 +1,8 @@
 use std::{io::PipeReader, thread, time::Duration};
 
 use anyhow::{Result, anyhow};
+use secmon::models::hub as hub_models;
+use secmon_http::utils as http_utils;
 
 mod utils;
 use crate::utils::{DISCONNECT_TIMEOUT, RECONNECT_TIMEOUT, config::NODE_HOSTNAME};
@@ -19,6 +21,7 @@ use crate::utils::{DISCONNECT_TIMEOUT, RECONNECT_TIMEOUT, config::NODE_HOSTNAME}
 #[test]
 fn comm_sanity() -> Result<()> {
     let (_sockdir, sock) = utils::make_sock_dir()?;
+    let socket_path = sock.clone().into_string().unwrap();
 
     let (cfg_hub, _, cfg_node, _) = utils::config::config_full(false, false, false);
 
@@ -30,18 +33,33 @@ fn comm_sanity() -> Result<()> {
         utils::spawn_daemon(utils::Daemon::Node, &cfg_node, sock.as_path())?;
     // note: spawn waits until hub is listening, and node is connected to hub
 
-    /// Helper function to assert that one and only one node is in `nodes`, and its status matches `connected`.
-    fn assert_one_node(connected: bool) -> Result<()> {
-        let nodes = secmon_http::utils::list_nodes().map_err(|e| anyhow!("list_nodes: {e}"))?;
+    // helper function to list nodes with `http_utils::execute_command` and custom socket path.
+    let list_nodes = || -> Result<Vec<hub_models::Node>> {
+        let resp = http_utils::execute_command(
+            Some(socket_path.clone()),
+            &hub_models::ClientCommand::ListNodes,
+            0,
+        )?;
+        http_utils::match_response!(
+            "find nodes",
+            resp,
+            hub_models::ClientResponse::Nodes(nodes),
+            nodes
+        )
+    };
+
+    // helper function to assert that one and only one node is in `nodes`, and its status matches `connected`.
+    let assert_one_node = |connected: bool| -> Result<()> {
+        let nodes = list_nodes().map_err(|e| anyhow!("list_nodes: {e}"))?;
         assert!(
             nodes.len() == 1 && nodes.first().unwrap().connected == connected,
             "one and only one node with connected={connected:?} should be in list: {nodes:?}"
         );
         Ok(())
-    }
+    };
 
-    /// Helper function to wait for node to disconnect
-    fn wait_node_disconnect(out_hub: &PipeReader) -> Result<()> {
+    // helper function to wait for node to disconnect
+    let wait_node_disconnect = |out_hub: &PipeReader| -> Result<()> {
         println!("Waiting for hub to detect that node is disconnected");
         utils::wait_text_with_deadline(
             out_hub,
@@ -49,11 +67,11 @@ fn comm_sanity() -> Result<()> {
             DISCONNECT_TIMEOUT,
         )
         .map_err(|_| anyhow!("hub did not detect that node is disconnected within time limit"))
-    }
+    };
 
     // test list nodes
     assert_one_node(true)?;
-    let nodes = secmon_http::utils::list_nodes().map_err(|e| anyhow!("list_nodes: {e}"))?;
+    let nodes = list_nodes().map_err(|e| anyhow!("list_nodes: {e}"))?;
     assert!(
         nodes.first().unwrap().hostname.as_str() == NODE_HOSTNAME,
         "node should have hostname {NODE_HOSTNAME}: {nodes:?}"
@@ -99,7 +117,7 @@ fn comm_sanity() -> Result<()> {
         utils::spawn_daemon(utils::Daemon::Node, &cfg_node, sock.as_path())?;
     // note: spawn waits until node is connected to hub
     println!("Checking if node list contains two elements");
-    let nodes = secmon_http::utils::list_nodes().map_err(|e| anyhow!("list_nodes: {e}"))?;
+    let nodes = list_nodes().map_err(|e| anyhow!("list_nodes: {e}"))?;
     assert!(
         nodes.len() == 2,
         "two nodes should be in list on reconnect (because assume_hostname_unique=false): {nodes:?}"
@@ -118,7 +136,7 @@ fn comm_sanity() -> Result<()> {
     let mut ok = false;
     let mut wait_time = 0;
     for _ in 0..30 {
-        let nodes = secmon_http::utils::list_nodes().map_err(|e| anyhow!("list_nodes: {e}"))?;
+        let nodes = list_nodes().map_err(|e| anyhow!("list_nodes: {e}"))?;
         if nodes.is_empty() {
             ok = true;
             break;

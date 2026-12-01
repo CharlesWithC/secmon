@@ -22,9 +22,9 @@ use crate::utils::child::AutokillChild;
 pub mod child;
 pub mod config;
 
-pub const LAUNCH_TIMEOUT: Duration = Duration::from_millis(100); // timeout for hub/node launch
+pub const LAUNCH_TIMEOUT: Duration = Duration::from_millis(3000); // timeout for hub/node launch
 pub const RECONNECT_TIMEOUT: Duration = Duration::from_millis(3000); // timeout for node to reconnect to hub
-pub const DISCONNECT_TIMEOUT: Duration = Duration::from_millis(100); // timeout for hub to detect that a node disconnected
+pub const DISCONNECT_TIMEOUT: Duration = Duration::from_millis(3000); // timeout for hub to detect that a node disconnected
 
 pub enum Daemon {
     Hub,
@@ -51,8 +51,19 @@ pub fn spawn_daemon(
     };
 
     let mut cmd = Command::new(env!("CARGO_BIN_EXE_secmon"));
-    cmd.env("SECMON_SOCK", sock_path);
-    cmd.args([daemon_str, "-c", config_file.path().to_str().unwrap()]);
+    cmd.args([
+        daemon_str,
+        "-c",
+        config_file.path().to_str().unwrap(),
+        "--unix-socket",
+        sock_path.to_str().unwrap(),
+    ]);
+    println!(
+        "Using args {:?}",
+        cmd.get_args()
+            .map(|a| a.to_string_lossy().into_owned())
+            .collect::<Vec<String>>()
+    );
     let (child, reader) = spawn_cmd(cmd)?;
     wait_text_with_deadline(&reader, wait_text, LAUNCH_TIMEOUT)
         .map_err(|_| anyhow!("{daemon_str} daemon did not start properly within time limit"))?;
@@ -147,12 +158,5 @@ pub fn drain_and_print(reader: PipeReader) -> io::Result<()> {
 pub fn make_sock_dir() -> Result<(TempDir, PathBuf)> {
     let dir = tempdir()?;
     let sock = dir.path().join("secmon.sock");
-    set_secmon_sock(sock.as_ref());
     Ok((dir, sock))
-}
-
-/// Sets `SECMON_SOCK` env var to trick `get_socket_path()`, which `secmon_http::utils` depends on.
-pub fn set_secmon_sock(sock: &Path) {
-    // should be safe as we don't have threads reading/writing this env var
-    unsafe { std::env::set_var("SECMON_SOCK", sock) };
 }

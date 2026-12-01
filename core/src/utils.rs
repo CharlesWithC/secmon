@@ -18,6 +18,8 @@ use crate::logging::vprintln;
 use crate::models::hub::Node;
 use crate::models::packet::{Response, ResultStatus};
 
+static UNIX_SOCKET_PATH: OnceLock<String> = OnceLock::new();
+
 /// Generates and returns a pair of (private, public) key.
 pub fn gen_keypair() -> (Key, Key) {
     let keypair = Builder::new(NOISE_PATTERN.parse().unwrap())
@@ -93,11 +95,13 @@ where
 
 /// Returns the socket path that should be used for client communication.
 pub fn get_socket_path() -> String {
-    let default = match get_current_uid() {
-        0 => "/run/secmon.sock".to_owned(),
-        uid => format!("/run/user/{uid}/secmon.sock"),
-    };
-    get_env_var_strict("SECMON_SOCK", Some(default))
+    UNIX_SOCKET_PATH
+        .get()
+        .cloned()
+        .unwrap_or(match get_current_uid() {
+            0 => "/run/secmon.sock".to_owned(),
+            uid => format!("/run/user/{uid}/secmon.sock"),
+        })
 }
 
 /// Returns whether a hub-node response is a partial response that will have subsequent streaming response.
@@ -179,24 +183,27 @@ pub fn sort_nodes(nodes: &mut [Node], config: &ClientConfig) {
     });
 }
 
-/// Returns tuple `(config_path, verbose)` parsed from command line arguments.
+/// Returns tuple `(config_path, verbose, socket_path)` parsed from command line arguments.
 ///
 /// If `-c` is set, then `config_path` is `Some(path)`, otherwise `None`.
 ///
 /// If `-v` is set, then `verbose` is `true`, otherwise `false`.
-pub fn parse_generic_args(args: &[String]) -> Result<(Option<String>, bool)> {
+///
+/// If `--unix-socket` is set, then `socket_path` is `Some(path)`, otherwise `None`.
+pub fn parse_generic_args(args: &[String]) -> Result<(Option<String>, bool, Option<String>)> {
     let mut config_path: Option<String> = None;
     let mut verbose = false;
+    let mut socket_path: Option<String> = None;
 
     let mut it = args.iter();
     while let Some(arg) = it.next() {
         if arg == "-c" || arg == "--config" {
             if !config_path.is_none() {
-                bail!("Duplicate '-c' argument detected. Provide only one config file.");
+                bail!("Duplicate {arg} argument detected. Provide only one config file.");
             }
 
             let Some(path) = it.next() else {
-                bail!("Invalid '-c' argument. Provide a config file.");
+                bail!("Invalid {arg} argument. Provide a config file.");
             };
             match Path::new(path).try_exists() {
                 Ok(false) => bail!("Unable to find config file at {path}"),
@@ -207,9 +214,21 @@ pub fn parse_generic_args(args: &[String]) -> Result<(Option<String>, bool)> {
         if arg == "-v" || arg == "--verbose" {
             verbose = true;
         }
+        if arg == "--unix-socket" {
+            if !socket_path.is_none() {
+                bail!("Duplicate {arg} argument detected. Provide only one unix socket path.");
+            }
+
+            let Some(path) = it.next() else {
+                bail!("Invalid {arg} argument. Provide a unix socket path.");
+            };
+
+            // path validity is checked later when binding/connecting to the socket
+            socket_path = Some(path.clone());
+        }
     }
 
-    Ok((config_path, verbose))
+    Ok((config_path, verbose, socket_path))
 }
 
 /// Returns sanitized generic command line arguments. Does not modify original `args`.
@@ -228,7 +247,7 @@ pub fn sanitize_generic_args(args: &[String]) -> Vec<String> {
         }
         match a.as_str() {
             "-v" | "--verbose" => false,
-            "-c" | "--config" => {
+            "-c" | "--config" | "--unix-socket" => {
                 skip_next = true;
                 false
             }
@@ -279,7 +298,7 @@ pub fn read_config<T: DeserializeOwned>(path: Option<String>) -> Result<T> {
     }
 
     let Some(config_path) = config_path else {
-        bail!("Unable to find a config file. Specify one with '-c' argument.");
+        bail!("Unable to find a config file. Specify one with -c/--config argument.");
     };
 
     let config_raw = fs::read_to_string(&config_path)
@@ -297,12 +316,18 @@ pub fn init_from_generic_args<T: DeserializeOwned + std::fmt::Debug>(
     args: &[String],
     config: &OnceLock<T>,
 ) -> Result<()> {
-    let (config_path, _verbose) = parse_generic_args(args)?;
+    let (config_path, _verbose, socket_path) = parse_generic_args(args)?;
     let _config = read_config::<T>(config_path)?;
 
     crate::logging::VERBOSE
         .set(_verbose)
         .map_err(|_| panic!("Error when setting verbose mode"));
+
+    if let Some(path) = socket_path {
+        UNIX_SOCKET_PATH
+            .set(path)
+            .map_err(|_| panic!("Error when setting unix socket path"));
+    }
 
     vprintln!("{:?}", _config);
 
