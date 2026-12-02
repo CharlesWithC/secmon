@@ -39,11 +39,11 @@ pub fn is_streaming_command(command: &Request) -> bool {
 ///
 /// Note: `socket_path` may be used to override default path.
 pub fn execute_command(
-    socket_path: Option<String>,
+    socket_path: Option<&String>,
     command: &ClientCommand,
     expires_in: u64,
 ) -> Result<ClientResponse> {
-    match UnixStream::connect(socket_path.unwrap_or(get_socket_path())) {
+    match UnixStream::connect(socket_path.cloned().unwrap_or(get_socket_path())) {
         Ok(ref mut stream) => {
             if expires_in != 0 {
                 stream.set_read_timeout(Some(Duration::from_secs(expires_in)))?;
@@ -59,26 +59,47 @@ pub fn execute_command(
     }
 }
 
+/// *With `socket_path` override*
+///
+/// Returns result of finding nodes based on query.
+pub fn find_nodes_override(socket_path: Option<&String>, query: String) -> Result<Vec<Node>> {
+    let resp = execute_command(socket_path, &ClientCommand::FindNodes { query }, 0)?;
+    let nodes = match_response!("find nodes", resp, ClientResponse::Nodes(nodes), nodes)?;
+    Ok(nodes)
+}
+
 /// Returns result of finding nodes based on query.
 pub fn find_nodes(query: String) -> Result<Vec<Node>> {
-    let resp = execute_command(None, &ClientCommand::FindNodes { query }, 0)?;
-    let nodes = match_response!("find nodes", resp, ClientResponse::Nodes(nodes), nodes)?;
+    find_nodes_override(None, query)
+}
+
+/// *With `socket_path` override*
+///
+/// Returns all nodes connected to hub.
+pub fn list_nodes_override(socket_path: Option<&String>) -> Result<Vec<Node>> {
+    let resp = execute_command(socket_path, &ClientCommand::ListNodes, 0)?;
+    let nodes = match_response!("list nodes", resp, ClientResponse::Nodes(nodes), nodes)?;
     Ok(nodes)
 }
 
 /// Returns all nodes connected to hub.
 pub fn list_nodes() -> Result<Vec<Node>> {
-    let resp = execute_command(None, &ClientCommand::ListNodes, 0)?;
-    let nodes = match_response!("list nodes", resp, ClientResponse::Nodes(nodes), nodes)?;
-    Ok(nodes)
+    list_nodes_override(None)
 }
 
+/// *With `socket_path` override*
+///
 /// Executes command on a specific node with given serial and returns result.
 ///
 /// Note: Streaming result is not enabled. This will block until command execution completes.
-pub fn raw_command_with_serial(serial: u32, command: Request, expires_in: u64) -> Result<Response> {
+pub fn raw_command_override(
+    socket_path: Option<&String>,
+    serial: u32,
+    command: Request,
+    expires_in: u64,
+) -> Result<Response> {
     let raw_resp = execute_command(
-        None,
+        socket_path,
         &ClientCommand::RawCommand {
             node_serial: serial,
             command,
@@ -98,9 +119,9 @@ pub fn raw_command_with_serial(serial: u32, command: Request, expires_in: u64) -
     Ok(response)
 }
 
-/// Executes command on a specific node and returns result.
+/// Executes command on a specific node with given serial and returns result.
 ///
 /// Note: Streaming result is not enabled. This will block until command execution completes.
-pub fn raw_command(node: &Node, command: Request, expires_in: u64) -> Result<Response> {
-    raw_command_with_serial(node.serial, command, expires_in)
+pub fn raw_command(serial: u32, command: Request, expires_in: u64) -> Result<Response> {
+    raw_command_override(None, serial, command, expires_in)
 }

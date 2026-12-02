@@ -70,7 +70,7 @@ pub async fn post_execute(
         Ok(serial) => {
             let resp: Response;
             parse_result!(
-                utils::raw_command_with_serial(serial, command.to_owned(), expires_in),
+                utils::raw_command(serial, command.to_owned(), expires_in),
                 resp
             );
             HttpResponse::Ok().json(resp)

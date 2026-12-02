@@ -135,7 +135,7 @@ fn handle_message(
                     stream: false,
                 };
                 for node in nodes.into_iter().filter(|node| node.connected) {
-                    let result = utils::raw_command(&node, command.clone(), 0)?;
+                    let result = utils::raw_command(node.serial, command.clone(), 0)?;
 
                     // note: `_tempdir` is dropped automatically when it's out of scope
                     let (content, _tempdir, file) = parser::parse_result(&node, &result)?;
