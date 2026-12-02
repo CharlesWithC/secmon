@@ -1,10 +1,10 @@
 use std::{thread, time::Duration};
 
 use anyhow::Result;
+use rand::distr::{Alphanumeric, SampleString};
 use secmon_http::utils as http_utils;
 
 mod utils;
-use crate::utils::config::NODE_HOSTNAME;
 
 /// Sanity check on client-hub-node communications.
 ///
@@ -21,6 +21,8 @@ use crate::utils::config::NODE_HOSTNAME;
 fn sanity_check() -> Result<()> {
     let (_sockdir, sock) = utils::make_sock_dir()?;
     let socket_path = sock.clone().into_string().unwrap();
+
+    let node_hostname = Alphanumeric.sample_string(&mut rand::rng(), 8);
 
     macro_rules! list_nodes {
         () => {
@@ -41,7 +43,7 @@ fn sanity_check() -> Result<()> {
 
     // spawn hub and node
     println!("Spawning hub and node daemons");
-    let (cfg_hub, _, cfg_node, _) = utils::config::config_full(false, false, false);
+    let (cfg_hub, _, cfg_node, _) = utils::config::config_full(&node_hostname, false, false, false);
     let (mut _child_hub, _out_hub) =
         utils::spawn_daemon(utils::Daemon::Hub, &cfg_hub, sock.as_path())?;
     utils::wait::hub_up(&_out_hub)?;
@@ -53,8 +55,8 @@ fn sanity_check() -> Result<()> {
     assert_one_node(true)?;
     let nodes = list_nodes!();
     assert!(
-        nodes.first().unwrap().hostname.as_str() == NODE_HOSTNAME,
-        "node should have hostname {NODE_HOSTNAME}: {:?}",
+        nodes.first().unwrap().hostname == node_hostname,
+        "node should have hostname {node_hostname}: {:?}",
         nodes.first()
     );
 

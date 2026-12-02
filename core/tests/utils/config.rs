@@ -2,12 +2,11 @@ use secmon::config;
 use secmon::crypto::Key;
 use secmon::utils::{gen_keypair, gen_psk};
 
-pub const NODE_HOSTNAME: &str = "fury";
-
 /// Generates and returns config for hub and node.
 ///
 /// Return value is a tuple: (hub string config, hub raw config, node string config, node raw config).
 pub fn config_full(
+    node_hostname: &String,
     enable_noise: bool,
     enable_noise_psk: bool,
     enable_node_whitelist: bool,
@@ -32,9 +31,9 @@ pub fn config_full(
     let mut cfg_node_str = String::from("[node]\n");
     let mut cfg_node_raw = config::NodeConfig::default();
     cfg_node_str += format!("hub_port = {port}\n").as_str();
-    cfg_node_str += format!("hostname = {NODE_HOSTNAME:?}\n").as_str();
+    cfg_node_str += format!("hostname = {node_hostname:?}\n").as_str();
     cfg_node_raw.hub_port = port;
-    cfg_node_raw.hostname = NODE_HOSTNAME.to_owned();
+    cfg_node_raw.hostname = node_hostname.clone();
     if enable_noise {
         let (noise_str, noise_raw, public_key) =
             config_node_noise(enable_noise, hub_public_key, preshared_key);
@@ -47,7 +46,7 @@ pub fn config_full(
         let (whitelist_str, whitelist_raw) = config_hub_node_whitelist(
             cfg_hub_str,
             cfg_hub_raw.noise,
-            NODE_HOSTNAME.to_owned(),
+            node_hostname.clone(),
             node_public_key.unwrap(),
         );
         cfg_hub_str = whitelist_str;

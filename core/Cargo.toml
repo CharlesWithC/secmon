@@ -29,6 +29,7 @@ secmon-http = { path = "../http" } # reuse util functions for testing
 cargo-husky = { version = "1", features = ["user-hooks"] }
 portpicker = "0.1.1"
 tempfile = "3.27.0"
+rand = "0.10.4"
 
 [features]
 fault-injection = []    # for testing purposes
