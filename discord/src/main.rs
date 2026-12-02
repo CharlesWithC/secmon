@@ -10,7 +10,7 @@ use secmon::config::get_config;
 use secmon::models::hub::{ClientCommand, ClientResponse};
 use secmon::traits::iosered::IOSerialized;
 use secmon::utils::{get_socket_path, init_from_generic_args, sanitize_generic_args};
-use secmon_http::utils;
+use secmon_utils::client as client_utils;
 
 mod config;
 mod models;
@@ -85,7 +85,7 @@ fn main() {
                                 node_serial: serial,
                                 data,
                             } => {
-                                let nodes = utils::find_nodes(serial.to_string())?;
+                                let nodes = client_utils::find_nodes(serial.to_string())?;
                                 match nodes.iter().find(|node| node.serial == serial) {
                                     None => eprintln!("Unable to identify node by serial {serial}"),
                                     Some(node) => {

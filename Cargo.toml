@@ -1,5 +1,5 @@
 [workspace]
-members = ["core", "discord", "http", "telegram"]
+members = ["core", "discord", "http", "telegram", "utils"]
 
 resolver = "3"
 

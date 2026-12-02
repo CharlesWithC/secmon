@@ -4,7 +4,7 @@ use secmon::models::hub::Node;
 use secmon::models::packet::{Request, Response};
 
 use crate::models::HttpError;
-use secmon_http::utils;
+use secmon_utils::client as client_utils;
 
 macro_rules! parse_result {
     ( $result:expr, $value:expr ) => {
@@ -28,7 +28,7 @@ macro_rules! bad_request {
 #[get("/list")]
 pub async fn get_list() -> impl Responder {
     let nodes: Vec<Node>;
-    parse_result!(utils::list_nodes(), nodes);
+    parse_result!(client_utils::list_nodes(), nodes);
     HttpResponse::Ok().json(nodes)
 }
 
@@ -36,7 +36,7 @@ pub async fn get_list() -> impl Responder {
 pub async fn get_nodes(path: web::Path<String>) -> impl Responder {
     let node_query = path.into_inner();
     let node: Vec<Node>;
-    parse_result!(utils::find_nodes(node_query.clone()), node);
+    parse_result!(client_utils::find_nodes(node_query.clone()), node);
     HttpResponse::Ok().json(node)
 }
 
@@ -46,7 +46,7 @@ pub async fn post_execute(
     path: web::Path<String>,
     command: web::Json<Request>,
 ) -> impl Responder {
-    if utils::is_streaming_command(&command) {
+    if client_utils::is_streaming_command(&command) {
         bad_request!("Streaming response is not supported.");
     }
 
@@ -70,7 +70,7 @@ pub async fn post_execute(
         Ok(serial) => {
             let resp: Response;
             parse_result!(
-                utils::raw_command(serial, command.to_owned(), expires_in),
+                client_utils::raw_command(serial, command.to_owned(), expires_in),
                 resp
             );
             HttpResponse::Ok().json(resp)

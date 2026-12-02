@@ -2,7 +2,7 @@ use std::{thread, time::Duration};
 
 use anyhow::Result;
 use rand::distr::{Alphanumeric, SampleString};
-use secmon_http::utils as http_utils;
+use secmon_utils::client as client_utils;
 
 mod utils;
 
@@ -26,7 +26,7 @@ fn sanity_check() -> Result<()> {
 
     macro_rules! list_nodes {
         () => {
-            http_utils::list_nodes_override(Some(&socket_path))
+            client_utils::list_nodes_override(Some(&socket_path))
                 .map_err(|e| anyhow::anyhow!("list_nodes: {e}"))?
         };
     }

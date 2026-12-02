@@ -19,8 +19,8 @@ use secmon::config::get_config;
 use secmon::models::hub::{ClientCommand, ClientResponse};
 use secmon::models::packet::Request;
 use secmon::traits::iosered::IOSerialized;
-use secmon::utils::{get_socket_path, init_from_generic_args, sanitize_generic_args};
-use secmon_http::utils;
+use secmon::utils::{get_socket_path, init_from_generic_args, sanitize_generic_args, sort_nodes};
+use secmon_utils::client as client_utils;
 
 mod config;
 mod parser;
@@ -73,7 +73,7 @@ fn thread_node_update(send_message: &impl Fn(Option<String>)) -> Result<()> {
                         node_serial: serial,
                         data,
                     } => {
-                        let nodes = utils::find_nodes(serial.to_string())?;
+                        let nodes = client_utils::find_nodes(serial.to_string())?;
                         let node = nodes
                             .iter()
                             .find(|node| node.serial == serial)
@@ -100,8 +100,8 @@ fn handle_message(
         // note: label may be empty; that indicates listing nodes
         [query @ ("list" | "-" | _), label @ ..] => {
             let mut nodes = match *query {
-                "list" | "-" => utils::list_nodes()?,
-                query => utils::find_nodes((*query).to_owned())?,
+                "list" | "-" => client_utils::list_nodes()?,
+                query => client_utils::find_nodes((*query).to_owned())?,
             };
             if nodes.is_empty() {
                 if query == &"-" {
@@ -110,7 +110,7 @@ fn handle_message(
                     send_message(Some(format!("No node can be identified by {query:?}")));
                 }
             }
-            secmon::utils::sort_nodes(&mut nodes, get_config!(client));
+            sort_nodes(&mut nodes, get_config!(client));
 
             if label.is_empty() {
                 send_message(parser::parse_node_list(tz, &nodes));
@@ -135,7 +135,7 @@ fn handle_message(
                     stream: false,
                 };
                 for node in nodes.into_iter().filter(|node| node.connected) {
-                    let result = utils::raw_command(node.serial, command.clone(), 0)?;
+                    let result = client_utils::raw_command(node.serial, command.clone(), 0)?;
 
                     // note: `_tempdir` is dropped automatically when it's out of scope
                     let (content, _tempdir, file) = parser::parse_result(&node, &result)?;

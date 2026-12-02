@@ -4,8 +4,6 @@ HTTP server integration that exposes unix-socket-based hub command interface ove
 
 This integration should allow clients written in other programming languages to easily communicate with the hub daemon, as the HTTP server handles translation between json serialization and postcard binary serialization.
 
-This package also exports client util functions for telegram and discord integrations.
-
 ## Basic Usage
 
 Start http server with `secmon-http`.

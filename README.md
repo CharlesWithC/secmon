@@ -37,6 +37,8 @@ Client 2 <-----------| |-----------> Node 2
 
 **Discord** \[[README](./discord/README.md)\]: Discord webhook integration for single-webhook updates.
 
+**Utils** \[[README](./utils/README.md)\]: Lib-only package for shared utility functions.
+
 Binaries may be built with `cargo build --release` and should be installed and configured on servers manually. They may also be made to launch automatically with `systemctl`. Note that the program must be restarted when the config changes, as it does not listen to signals such as `SIGUSR1` for reloading config.
 
 By default, unix socket `/run/user/<uid>/secmon.sock` or `/run/secmon.sock` (for root) is used for communications between hub daemon and client/integration. This may be overridden by `SECMON_SOCK` environment variable.

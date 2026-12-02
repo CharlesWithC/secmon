@@ -25,7 +25,7 @@ wait-timeout = "0.2.1"
 
 [dev-dependencies]
 secmon = { path = ".", features = ["fault-injection"] } # enable fault-injection for tests
-secmon-http = { path = "../http" } # reuse util functions for testing
+secmon-utils = { path = "../utils" } # reuse util functions for testing
 cargo-husky = { version = "1", features = ["user-hooks"] }
 portpicker = "0.1.1"
 tempfile = "3.27.0"
