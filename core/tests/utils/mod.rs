@@ -9,10 +9,10 @@
 #![allow(dead_code)] // make linters happy
 
 use anyhow::{Result, anyhow, bail};
+use crossbeam_channel::{RecvTimeoutError, bounded};
 use std::io::{self, BufRead, BufReader, PipeReader, Read, Write};
 use std::path::{Path, PathBuf};
 use std::process::Command;
-use std::sync::mpsc::{self, RecvTimeoutError};
 use std::thread;
 use std::time::Duration;
 use tempfile::{NamedTempFile, TempDir, tempdir};
@@ -22,9 +22,9 @@ use crate::utils::child::AutokillChild;
 pub mod child;
 pub mod config;
 
-pub const LAUNCH_TIMEOUT: Duration = Duration::from_millis(3000); // timeout for hub/node launch
+pub const LAUNCH_TIMEOUT: Duration = Duration::from_millis(1000); // timeout for hub/node launch
 pub const RECONNECT_TIMEOUT: Duration = Duration::from_millis(3000); // timeout for node to reconnect to hub
-pub const DISCONNECT_TIMEOUT: Duration = Duration::from_millis(3000); // timeout for hub to detect that a node disconnected
+pub const DISCONNECT_TIMEOUT: Duration = Duration::from_millis(1000); // timeout for hub to detect that a node disconnected
 
 pub enum Daemon {
     Hub,
@@ -107,7 +107,7 @@ where
     T: Send + 'static,
     F: FnOnce() -> T + Send + 'static,
 {
-    let (tx, rx) = mpsc::channel::<T>();
+    let (tx, rx) = bounded::<T>(1);
 
     thread::spawn(move || {
         let _ = tx.send(func());

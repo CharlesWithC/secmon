@@ -319,21 +319,21 @@ pub fn init_from_generic_args<T: DeserializeOwned + std::fmt::Debug>(
     let (config_path, _verbose, socket_path) = parse_generic_args(args)?;
     let _config = read_config::<T>(config_path)?;
 
-    crate::logging::VERBOSE
-        .set(_verbose)
-        .map_err(|_| panic!("Error when setting verbose mode"));
+    assert!(
+        crate::logging::VERBOSE.set(_verbose).is_ok(),
+        "should be able to set verbose mode"
+    );
 
     if let Some(path) = socket_path {
-        UNIX_SOCKET_PATH
-            .set(path)
-            .map_err(|_| panic!("Error when setting unix socket path"));
+        assert!(
+            UNIX_SOCKET_PATH.set(path).is_ok(),
+            "should be able to set unix socket path"
+        );
     }
 
     vprintln!("{:?}", _config);
 
-    config
-        .set(_config)
-        .map_err(|_| panic!("Error when setting config"));
+    assert!(config.set(_config).is_ok(), "should be able to set config");
 
     Ok(())
 }

@@ -236,7 +236,11 @@ pub fn main(command: String, stream: &mut UnixStream) -> Result<()> {
             let resp = stream.read::<ClientResponse>()?;
             let mut nodes = match_strict!(resp, ClientResponse::Nodes(nodes), nodes);
             if nodes.is_empty() {
-                bail!("No node can be identified by {query:?}");
+                if query == &"-" {
+                    bail!("No node is connected to hub");
+                } else {
+                    bail!("No node can be identified by {query:?}");
+                }
             }
             secmon::utils::sort_nodes(&mut nodes, get_config!(client));
             for (i, node) in nodes.into_iter().filter(|node| node.connected).enumerate() {

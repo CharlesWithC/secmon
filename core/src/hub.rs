@@ -41,12 +41,12 @@ pub fn main_daemon(socket_path: String) -> Result<()> {
         Arc::new(Mutex::new((0, HubNodes::new(), SubscribedClients::new())));
 
     thread::scope(|s| {
-        let hub_state_local: HubStateMutex = Arc::clone(&hub_state);
+        let hub_state_local: HubStateMutex = hub_state.clone();
         s.spawn(move || {
             local::main(listener_local, hub_state_local);
         });
 
-        let hub_state_remote: HubStateMutex = Arc::clone(&hub_state);
+        let hub_state_remote: HubStateMutex = hub_state.clone();
         s.spawn(move || {
             remote::main(listener_remote, hub_state_remote);
         });

@@ -104,7 +104,11 @@ fn handle_message(
                 query => utils::find_nodes((*query).to_owned())?,
             };
             if nodes.is_empty() {
-                send_message(Some(format!("No node can be identified by {query:?}")));
+                if query == &"-" {
+                    send_message(Some("No node is connected to hub".to_owned()));
+                } else {
+                    send_message(Some(format!("No node can be identified by {query:?}")));
+                }
             }
             secmon::utils::sort_nodes(&mut nodes, get_config!(client));
 

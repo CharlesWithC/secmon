@@ -162,8 +162,8 @@ pub fn main() -> Result<()> {
                 // note: this thread relies on `terminate_flag` for termination
                 // note: this thread does not deal with stream directly
                 let sw_s = sw_s.clone();
-                let terminate_flag = Arc::clone(&terminate_flag);
-                let node_state_mutex = Arc::clone(&node_state_mutex);
+                let terminate_flag = terminate_flag.clone();
+                let node_state_mutex = node_state_mutex.clone();
 
                 s.spawn(move || -> Result<()> {
                     let mut last_keepalive = SystemTime::now();
@@ -207,8 +207,8 @@ pub fn main() -> Result<()> {
                 //       `if` to trigger this code block on other `node_config`; the handler
                 //       for `journalctl` would decide what logs to track based on `node_config`
                 let sw_s = sw_s.clone();
-                let terminate_flag = Arc::clone(&terminate_flag);
-                let child_opt_mutex = Arc::clone(&child_journalctl);
+                let terminate_flag = terminate_flag.clone();
+                let child_opt_mutex = child_journalctl.clone();
 
                 s.spawn(move || {
                     loop {

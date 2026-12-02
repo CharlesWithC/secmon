@@ -98,12 +98,11 @@ impl<S: IOSerialized> IOSerialized for NoisyStream<S> {
         let encoded = postcard::to_stdvec(data).expect("data should be serializable");
 
         let n_chunks = encoded.len().div_ceil(NOISE_CHUNK_SIZE);
-        if n_chunks > NOISE_MAX_CHUNK {
-            panic!(
-                "serialized data should be smaller than {} bytes",
-                NOISE_CHUNK_SIZE * NOISE_MAX_CHUNK
-            );
-        }
+        assert!(
+            n_chunks <= NOISE_MAX_CHUNK,
+            "serialized data should be smaller than {} bytes",
+            NOISE_CHUNK_SIZE * NOISE_MAX_CHUNK
+        );
 
         let n = noise
             .state

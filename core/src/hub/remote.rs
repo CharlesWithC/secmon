@@ -480,28 +480,39 @@ fn thread_main(stream: TcpStream, hub_state: &HubStateMutex) -> Result<()> {
 
 /// Cleanup thread function for removing disconnected nodes after grace period.
 ///
+/// Thia assumes the following:
+/// - grace period is a constant, i.e. later disconnected nodes shall be removed later
+/// - nodes in cleanup queue are sorted by increasing expire time (i.e. disconnected time)
+///
+/// If assumptions are not satisfied, stale nodes may not be cleaned up in time.
+///
 /// This is a blocking function and does not exit unless interrupted.
 fn thread_cleanup(hub_state: HubStateMutex, cleanup_state: CleanupStateMutex) {
     loop {
-        let now = Instant::now();
-        let mut expired: Vec<u32> = Vec::new();
+        let (lock, cvar) = &*cleanup_state;
 
-        cleanup_state.lock().unwrap().retain(|(serial, expire)| {
-            if *expire <= now {
-                expired.push(*serial);
-                false
-            } else {
-                true
-            }
-        });
+        // assumption: cleanup queue is sorted; satisfied for free by insert order
+        // note: this assumption does not hold if item order is modified, e.g. with `swap_remove`
+        let next_expire = lock.lock().unwrap().first().cloned();
+        if let Some((serial, expire)) = next_expire {
+            // wait until next earliest expire
+            thread::sleep(expire - Instant::now()); // possible zero, if expire < now
 
-        if !expired.is_empty() {
+            assert!(
+                lock.lock().unwrap().remove(0).0 == serial,
+                "order of nodes in queue has changed"
+            );
+
             let mut guard = hub_state.lock().unwrap();
             let (_, ref mut nodes, _) = *guard;
-            nodes.retain(|(node, _)| !expired.contains(&node.serial));
+            nodes.retain(|(node, _)| node.serial != serial);
+        } else {
+            // cleanup queue is empty, wait until condvar ping
+            let mut queue = lock.lock().unwrap();
+            while queue.is_empty() {
+                queue = cvar.wait(queue).unwrap();
+            }
         }
-
-        thread::sleep(Duration::from_secs(1));
     }
 }
 
@@ -512,18 +523,18 @@ pub fn main(listener: TcpListener, hub_state: HubStateMutex) {
     // (serial, expire_time) pairs
     // when node disconnects, it is added here with expire_time = now + disconnect_grace_period
     // when expire_time < now, it is removed from hub_state and this list
-    let cleanup_state: CleanupStateMutex = Arc::new(Mutex::new(Vec::new()));
+    let cleanup_state: CleanupStateMutex = Arc::new((Mutex::new(Vec::new()), Condvar::new()));
     thread::spawn({
-        let hub_state = Arc::clone(&hub_state);
-        let cleanup_state = Arc::clone(&cleanup_state);
+        let hub_state = hub_state.clone();
+        let cleanup_state = cleanup_state.clone();
         move || thread_cleanup(hub_state, cleanup_state)
     });
 
     for stream in listener.incoming() {
         match stream {
             Ok(stream) => {
-                let hub_state: HubStateMutex = Arc::clone(&hub_state);
-                let node_cleanup: CleanupStateMutex = Arc::clone(&cleanup_state);
+                let hub_state: HubStateMutex = hub_state.clone();
+                let cleanup_state: CleanupStateMutex = cleanup_state.clone();
 
                 thread::spawn(move || {
                     let address = stream.peer_addr().unwrap();
@@ -541,11 +552,13 @@ pub fn main(listener: TcpListener, hub_state: HubStateMutex) {
                         // (we cannot trust address once we drop guard, because same address may connect again)
                         if node.address == address {
                             node.connected = false;
-                            node_cleanup.lock().unwrap().push((
+                            let (lock, cvar) = &*cleanup_state;
+                            lock.lock().unwrap().push((
                                 node.serial,
                                 Instant::now()
                                     + Duration::from_secs(get_config!(hub).disconnect_grace_period),
                             ));
+                            cvar.notify_one();
                         }
                     });
                 });
