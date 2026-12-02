@@ -354,10 +354,15 @@ where
     K: Deserialize<'de> + Eq + Hash,
     V: Deserialize<'de> + Eq + Hash,
 {
-    Ok(HashMap::<V, K>::deserialize(d)?
-        .into_iter()
-        .map(|(v, k)| (k, v))
-        .collect())
+    let s = HashMap::<V, K>::deserialize(d)?;
+    let n = s.len();
+    let t: HashMap<K, V> = s.into_iter().map(|(v, k)| (k, v)).collect();
+    if n != t.len() {
+        return Err(D::Error::custom(
+            "duplicate value found in dictionary {key: value}",
+        ));
+    }
+    Ok(t)
 }
 
 /// Helper function to serialize `{k: v}` hashmap as `{v: k}`.
