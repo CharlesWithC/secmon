@@ -1,9 +1,18 @@
+// Note: By default, config is NOT serializable.
+// Re-serialized config may not be the same as the original config, since
+// defaults are filled and `HashMap` does not preserve ordering.
+// Overridable by `config-serialization` feature for debug/testing purposes
+
 use gethostname::gethostname;
 use serde::{Deserialize, Deserializer, de::Error};
-use std::collections::BTreeMap;
+use std::collections::HashMap;
 use std::fmt;
+use std::hash::Hash;
 use std::net::{IpAddr, Ipv4Addr};
 use std::sync::OnceLock;
+
+#[cfg(feature = "config-serialization")]
+use serde::{Serialize, Serializer};
 
 use crate::crypto::Key;
 
@@ -28,6 +37,7 @@ macro_rules! __get_config {
 pub use crate::__get_config as get_config;
 
 #[derive(Debug, Deserialize, Default)]
+#[cfg_attr(feature = "config-serialization", derive(Serialize))]
 #[serde(default)]
 pub struct Config {
     pub hub: HubConfig,
@@ -36,6 +46,7 @@ pub struct Config {
 }
 
 #[derive(Debug, Deserialize)]
+#[cfg_attr(feature = "config-serialization", derive(Serialize))]
 #[serde(default, deny_unknown_fields)]
 pub struct HubConfig {
     pub bind_ip: IpAddr,
@@ -70,6 +81,7 @@ impl Default for HubConfig {
 }
 
 #[derive(Debug, Deserialize)]
+#[cfg_attr(feature = "config-serialization", derive(Serialize))]
 #[serde(default, deny_unknown_fields)]
 pub struct HubNoise {
     /// Whether to enable noise protocol.
@@ -103,8 +115,11 @@ pub struct HubNoise {
     /// Hostname-publickey dictionary of whitelisted nodes.
     ///
     /// Note: We store {key: hostname} in memory to facilitate efficient lookup on new connections.
-    #[serde(deserialize_with = "inverted_btree")]
-    pub node_whitelist: BTreeMap<Key, String>,
+    #[serde(
+        serialize_with = "ser_inverted_hashmap",
+        deserialize_with = "de_inverted_hashmap"
+    )]
+    pub node_whitelist: HashMap<Key, String>,
 }
 
 #[expect(clippy::derivable_impls, reason = "explicit defaults for consistency")]
@@ -115,12 +130,13 @@ impl Default for HubNoise {
             private_key: Key::default(),
             preshared_key: Key::default(),
             use_whitelist: false,
-            node_whitelist: BTreeMap::new(),
+            node_whitelist: HashMap::new(),
         }
     }
 }
 
 #[derive(Debug, Deserialize)]
+#[cfg_attr(feature = "config-serialization", derive(Serialize))]
 #[serde(default, deny_unknown_fields)]
 pub struct NodeConfig {
     pub hub_ip: IpAddr,
@@ -134,7 +150,7 @@ pub struct NodeConfig {
     /// If empty or not set, system hostname is used.
     ///
     /// Note: hostname should not start with '-' to avoid conflicting with command line arguments.
-    #[serde(default = "default_hostname", deserialize_with = "hostname")]
+    #[serde(default = "default_hostname", deserialize_with = "de_hostname")]
     pub hostname: String,
 
     /// Optional group name.
@@ -142,7 +158,10 @@ pub struct NodeConfig {
     /// If empty or not set, no group is set.
     ///
     /// Note: group name should not start with '-' to avoid conflicting with command line arguments.
-    #[serde(deserialize_with = "empty_as_none")]
+    #[serde(
+        serialize_with = "ser_none_as_empty",
+        deserialize_with = "de_empty_as_none"
+    )]
     pub group: Option<String>,
 
     /// Resources to monitor.
@@ -159,8 +178,8 @@ pub struct NodeConfig {
     ///
     /// Command output should be smaller than 63.98MB, otherwise transmitting the result might cause a panic.
     /// This is only applicable to non-streamed output, and the size is set by `NOISE_MAX_CHUNK` in `crypto.rs`.
-    #[serde(deserialize_with = "btree_key_no_leading_dash")]
-    pub command_allowlist: BTreeMap<String, String>,
+    #[serde(deserialize_with = "de_hashmap_key_no_leading_dash")]
+    pub command_allowlist: HashMap<String, String>,
 
     /// Noise protocol configuration.
     pub noise: NodeNoise,
@@ -176,13 +195,14 @@ impl Default for NodeConfig {
             group: None,
             resources: Vec::new(),
             command_execute_timeout: 0,
-            command_allowlist: BTreeMap::new(),
+            command_allowlist: HashMap::new(),
             noise: NodeNoise::default(),
         }
     }
 }
 
 #[derive(Deserialize)]
+#[cfg_attr(feature = "config-serialization", derive(Serialize))]
 #[serde(rename_all = "lowercase")]
 pub enum NodeResource {
     Who,
@@ -211,6 +231,7 @@ impl fmt::Display for NodeResource {
 }
 
 #[derive(Debug, Deserialize)]
+#[cfg_attr(feature = "config-serialization", derive(Serialize))]
 #[serde(default, deny_unknown_fields)]
 pub struct NodeNoise {
     /// Whether to enable noise protocol.
@@ -251,6 +272,7 @@ impl Default for NodeNoise {
 }
 
 #[derive(Debug, Deserialize)]
+#[cfg_attr(feature = "config-serialization", derive(Serialize))]
 #[serde(default, deny_unknown_fields)]
 pub struct ClientConfig {
     /// Time (in seconds) to wait when node is executing a command, before aborting execution. Use 0 to disable.
@@ -268,8 +290,11 @@ pub struct ClientConfig {
     ///
     /// Nodes in list will have fixed order, and nodes not in list will be placed after nodes in list,
     /// sorted by 'node_order_key'.
-    #[serde(deserialize_with = "list_to_btree")]
-    pub node_order_override: BTreeMap<String, usize>,
+    #[serde(
+        serialize_with = "ser_hashmap_to_list",
+        deserialize_with = "de_list_to_hashmap"
+    )]
+    pub node_order_override: HashMap<String, usize>,
 
     /// List of groups to override group order.
     ///
@@ -277,11 +302,15 @@ pub struct ClientConfig {
     ///
     /// Groups in list will have fixed order, and groups not in list will be placed after groups in list,
     /// sorted by string order.
-    #[serde(deserialize_with = "list_to_btree")]
-    pub group_order_override: BTreeMap<String, usize>,
+    #[serde(
+        serialize_with = "ser_hashmap_to_list",
+        deserialize_with = "de_list_to_hashmap"
+    )]
+    pub group_order_override: HashMap<String, usize>,
 }
 
 #[derive(Debug, Deserialize)]
+#[cfg_attr(feature = "config-serialization", derive(Serialize))]
 #[serde(rename_all = "kebab-case")]
 pub enum NodeOrderKey {
     Serial,
@@ -294,54 +323,86 @@ impl Default for ClientConfig {
         Self {
             node_wait_timeout: 0,
             node_order_key: NodeOrderKey::Hostname,
-            node_order_override: BTreeMap::new(),
-            group_order_override: BTreeMap::new(),
+            node_order_override: HashMap::new(),
+            group_order_override: HashMap::new(),
         }
     }
 }
 
 /// Helper function to deserialize empty string as `None`.
-fn empty_as_none<'de, D>(d: D) -> Result<Option<String>, D::Error>
+fn de_empty_as_none<'de, D>(d: D) -> Result<Option<String>, D::Error>
 where
-    D: serde::Deserializer<'de>,
+    D: Deserializer<'de>,
 {
     let s = Option::<String>::deserialize(d)?;
     Ok(s.filter(|s| !s.is_empty()))
 }
 
-/// Helper function to deserialize `{k: v}` btree as `{v: k}`.
-fn inverted_btree<'de, D, K, V>(d: D) -> Result<BTreeMap<K, V>, D::Error>
+/// Helper function to serialize `None` as an empty string.
+#[cfg(feature = "config-serialization")]
+fn ser_none_as_empty<S>(v: &Option<String>, s: S) -> Result<S::Ok, S::Error>
+where
+    S: Serializer,
+{
+    s.serialize_str(v.as_deref().unwrap_or(""))
+}
+
+/// Helper function to deserialize `{k: v}` hashmap as `{v: k}`.
+fn de_inverted_hashmap<'de, D, K, V>(d: D) -> Result<HashMap<K, V>, D::Error>
 where
     D: Deserializer<'de>,
-    K: Deserialize<'de> + Ord,
-    V: Deserialize<'de> + Ord,
+    K: Deserialize<'de> + Eq + Hash,
+    V: Deserialize<'de> + Eq + Hash,
 {
-    Ok(BTreeMap::<V, K>::deserialize(d)?
+    Ok(HashMap::<V, K>::deserialize(d)?
         .into_iter()
         .map(|(v, k)| (k, v))
         .collect())
 }
 
-/// Helper function to deserialize `[v]` list as `{v: idx}` btree.
+/// Helper function to serialize `{k: v}` hashmap as `{v: k}`.
+#[cfg(feature = "config-serialization")]
+fn ser_inverted_hashmap<S, K, V>(m: &HashMap<K, V>, s: S) -> Result<S::Ok, S::Error>
+where
+    S: Serializer,
+    K: Serialize,
+    V: Serialize,
+{
+    s.collect_map(m.iter().map(|(k, v)| (v, k)))
+}
+
+/// Helper function to deserialize `[v]` list as `{v: idx}` hashmap.
 ///
 /// Note: Only first entry is taken for duplicate entries.
-fn list_to_btree<'de, D, V>(deserializer: D) -> Result<BTreeMap<V, usize>, D::Error>
+fn de_list_to_hashmap<'de, D, V>(deserializer: D) -> Result<HashMap<V, usize>, D::Error>
 where
     D: Deserializer<'de>,
-    V: Deserialize<'de> + Ord,
+    V: Deserialize<'de> + Eq + Hash,
 {
     let l = Vec::<V>::deserialize(deserializer)?;
-    let mut map = BTreeMap::new();
+    let mut map = HashMap::new();
     for (idx, v) in l.into_iter().enumerate() {
         map.entry(v).or_insert(idx);
     }
     Ok(map)
 }
 
+/// Helper function to serialize `{v: idx}` hashmap as `[v]` list ordered by idx.
+#[cfg(feature = "config-serialization")]
+fn ser_hashmap_to_list<S, V>(m: &HashMap<V, usize>, s: S) -> Result<S::Ok, S::Error>
+where
+    S: Serializer,
+    V: Serialize,
+{
+    let mut l: Vec<(&V, usize)> = m.iter().map(|(v, &i)| (v, i)).collect();
+    l.sort_unstable_by_key(|&(_, i)| i);
+    s.collect_seq(l.into_iter().map(|(v, _)| v))
+}
+
 /// Helper function to deserialize string that should not have a leading dash.
 ///
 /// A deserialization error is raised if the value leads with "-".
-fn no_leading_dash<'de, D>(deserializer: D) -> Result<String, D::Error>
+fn de_no_leading_dash<'de, D>(deserializer: D) -> Result<String, D::Error>
 where
     D: Deserializer<'de>,
 {
@@ -354,13 +415,15 @@ where
     Ok(s)
 }
 
-/// Helper function to deserialize `{k: v}` btree where `k` should not have a leading dash.
-fn btree_key_no_leading_dash<'de, D, V>(deserializer: D) -> Result<BTreeMap<String, V>, D::Error>
+/// Helper function to deserialize `{k: v}` hashmap where `k` should not have a leading dash.
+fn de_hashmap_key_no_leading_dash<'de, D, V>(
+    deserializer: D,
+) -> Result<HashMap<String, V>, D::Error>
 where
     D: Deserializer<'de>,
     V: Deserialize<'de> + Ord,
 {
-    let map = BTreeMap::<String, V>::deserialize(deserializer)?;
+    let map = HashMap::<String, V>::deserialize(deserializer)?;
     for k in map.keys() {
         if k.starts_with('-') {
             return Err(D::Error::custom(format!(
@@ -383,10 +446,10 @@ fn default_hostname() -> String {
 /// If hostname is empty, this overwrites it with default hostname.
 ///
 /// Note: This does not handle when hostname is not set, which is handled by `default` instead.
-fn hostname<'de, D>(deserializer: D) -> Result<String, D::Error>
+fn de_hostname<'de, D>(deserializer: D) -> Result<String, D::Error>
 where
     D: Deserializer<'de>,
 {
-    let s = no_leading_dash(deserializer)?;
+    let s = de_no_leading_dash(deserializer)?;
     Ok(if s.is_empty() { default_hostname() } else { s })
 }

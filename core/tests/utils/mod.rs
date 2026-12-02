@@ -57,11 +57,12 @@ impl fmt::Display for Daemon {
 /// Note: Config file is deleted at function return, since we do not need to preserve it.
 pub fn spawn_daemon(
     daemon: Daemon,
-    cfg_str: &String,
+    config: &secmon::config::Config,
     sock_path: &Path,
 ) -> Result<(AutokillChild, PipeReader)> {
+    let config_str = toml::to_string(&config)?;
     let mut config_file = NamedTempFile::new()?;
-    config_file.write_all(cfg_str.as_bytes())?;
+    config_file.write_all(config_str.as_bytes())?;
     config_file.flush()?;
 
     let mut cmd = Command::new(env!("CARGO_BIN_EXE_secmon"));

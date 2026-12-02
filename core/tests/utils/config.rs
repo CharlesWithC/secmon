@@ -2,126 +2,97 @@ use secmon::config;
 use secmon::crypto::Key;
 use secmon::utils::{gen_keypair, gen_psk};
 
-/// Generates and returns config for hub and node.
-///
-/// Return value is a tuple: (hub string config, hub raw config, node string config, node raw config).
+/// Generates and returns merged config for hub and node.
 pub fn config_full(
-    node_hostname: &String,
+    node_hostname: &str,
     enable_noise: bool,
     enable_noise_psk: bool,
     enable_node_whitelist: bool,
-) -> (String, config::HubConfig, String, config::NodeConfig) {
+) -> config::Config {
     let port = portpicker::pick_unused_port().expect("no ports free");
 
     let mut hub_public_key: Option<Key> = None;
     let mut preshared_key: Option<Key> = None;
-    let mut cfg_hub_str = String::from("[hub]\n");
-    let mut cfg_hub_raw = config::HubConfig::default();
-    cfg_hub_str += format!("bind_port = {port}\n").as_str();
-    cfg_hub_raw.bind_port = port;
+    let mut cfg_hub = config::HubConfig {
+        bind_port: port,
+        ..Default::default()
+    };
     if enable_noise {
-        let (noise_str, noise_raw, public_key) = config_hub_noise(enable_noise, enable_noise_psk);
+        let (noise_raw, public_key) = config_hub_noise(enable_noise, enable_noise_psk);
         hub_public_key = public_key;
         preshared_key = Some(noise_raw.preshared_key);
-        cfg_hub_str += noise_str.as_str();
-        cfg_hub_raw.noise = noise_raw;
+        cfg_hub.noise = noise_raw;
     }
 
     let mut node_public_key: Option<Key> = None;
-    let mut cfg_node_str = String::from("[node]\n");
-    let mut cfg_node_raw = config::NodeConfig::default();
-    cfg_node_str += format!("hub_port = {port}\n").as_str();
-    cfg_node_str += format!("hostname = {node_hostname:?}\n").as_str();
-    cfg_node_raw.hub_port = port;
-    cfg_node_raw.hostname = node_hostname.clone();
+    let mut cfg_node = config::NodeConfig {
+        hub_port: port,
+        hostname: node_hostname.to_owned(),
+        ..Default::default()
+    };
     if enable_noise {
-        let (noise_str, noise_raw, public_key) =
+        let (noise_raw, public_key) =
             config_node_noise(enable_noise, hub_public_key, preshared_key);
         node_public_key = public_key;
-        cfg_node_str += noise_str.as_str();
-        cfg_node_raw.noise = noise_raw;
+        cfg_node.noise = noise_raw;
     }
 
     if enable_node_whitelist {
-        let (whitelist_str, whitelist_raw) = config_hub_node_whitelist(
-            cfg_hub_str,
-            cfg_hub_raw.noise,
-            node_hostname.clone(),
-            node_public_key.unwrap(),
-        );
-        cfg_hub_str = whitelist_str;
-        cfg_hub_raw.noise = whitelist_raw;
+        cfg_hub =
+            config_hub_node_whitelist(cfg_hub, node_hostname.to_owned(), node_public_key.unwrap());
     }
 
-    (cfg_hub_str, cfg_hub_raw, cfg_node_str, cfg_node_raw)
+    config::Config {
+        hub: cfg_hub,
+        node: cfg_node,
+        ..Default::default()
+    }
 }
 
-/// Generates and returns config for `[hub.noise]` section.
-///
-/// Return value is a tuple: (string config, raw config, public key if applicable).
+/// Generates and returns (config, public key) for `hub.noise`.
 ///
 /// If `enabled=false`, then noise is disabled and no keys are set.
 ///
 /// If `psk=false`, then preshared key is not set.
-pub fn config_hub_noise(
-    enable: bool,
-    enabled_psk: bool,
-) -> (String, config::HubNoise, Option<Key>) {
-    let mut cfg_str = String::from("[hub.noise]\n");
-    let mut cfg_raw = config::HubNoise::default();
+pub fn config_hub_noise(enable: bool, enabled_psk: bool) -> (config::HubNoise, Option<Key>) {
+    let mut cfg = config::HubNoise::default();
     if !enable {
         // default config has noise disabled
-        return (cfg_str, cfg_raw, None);
+        return (cfg, None);
     }
 
-    cfg_str += "enable = true\n";
-    cfg_raw.enable = true;
+    cfg.enable = true;
 
     let (private, public) = gen_keypair();
-    cfg_str += format!("private_key = \"{private}\"\n").as_str();
-    cfg_raw.private_key = private;
+    cfg.private_key = private;
 
     if enabled_psk {
         let preshared = gen_psk();
-        cfg_str += format!("preshared_key = \"{preshared}\"\n").as_str();
-        cfg_raw.preshared_key = preshared;
+        cfg.preshared_key = preshared;
     }
 
-    (cfg_str, cfg_raw, Some(public))
+    (cfg, Some(public))
 }
 
-/// Returns updated hub config with `[hub.noise.node_whitelist]`, given a config without node whitelist.
-///
-/// Return value is a tuple: (updated string config, noise section of raw config).
-///
-/// Note: Last section in input config should be `[hub.noise]`, and `use_whitelist` should not be set,
-///       otherwise string config will be corrupted.
+/// Returns updated hub config with `hub.noise.use_whitelist` and `hub.noise.node_whitelist` set.
 ///
 /// Note: This only supports one node as we will only use one node in testing.
 pub fn config_hub_node_whitelist(
-    cfg_str: String,
-    cfg_raw: config::HubNoise,
+    cfg: config::HubConfig,
     node_hostname: String,
     node_public_key: Key,
-) -> (String, config::HubNoise) {
-    let mut cfg_str = cfg_str;
-    let mut cfg_raw = cfg_raw;
+) -> config::HubConfig {
+    let mut cfg = cfg;
 
-    cfg_str += "use_whitelist = true\n";
-    cfg_str += "[hub.noise.node_whitelist]\n";
-    cfg_str += format!("{node_hostname} = \"{node_public_key}\"\n").as_str();
-
-    cfg_raw.use_whitelist = true;
-    cfg_raw
+    cfg.noise.use_whitelist = true;
+    cfg.noise
         .node_whitelist
         .insert(node_public_key, node_hostname);
 
-    (cfg_str, cfg_raw)
+    cfg
 }
 
-/// Generates and returns config for `[node.noise]` section.
-///
-/// Return value is a tuple: (string config, raw config, public key if applicable).
+/// Generates and returns (config, public key) for `node.noise`.
 ///
 /// If `enabled=false`, then noise is disabled and no keys are set.
 ///
@@ -132,31 +103,22 @@ pub fn config_node_noise(
     enable: bool,
     hub_public_key: Option<Key>,
     preshared_key: Option<Key>,
-) -> (String, config::NodeNoise, Option<Key>) {
-    let mut cfg_str = String::from("[node.noise]\n");
-    let mut cfg_raw = config::NodeNoise::default();
+) -> (config::NodeNoise, Option<Key>) {
+    let mut cfg = config::NodeNoise::default();
     if !enable {
         // default config has noise disabled
-        return (cfg_str, cfg_raw, None);
+        return (cfg, None);
     }
 
-    cfg_str += "enable = true\n";
-    cfg_raw.enable = true;
+    cfg.enable = true;
 
     let (private, public) = gen_keypair();
-    cfg_str += format!("private_key = \"{private}\"\n").as_str();
-    cfg_str += format!(
-        "hub_public_key = \"{}\"\n",
-        hub_public_key.expect("hub public key must be set")
-    )
-    .as_str();
-    cfg_raw.private_key = private;
-    cfg_raw.hub_public_key = hub_public_key.unwrap();
+    cfg.private_key = private;
+    cfg.hub_public_key = hub_public_key.unwrap();
 
     if let Some(preshared) = preshared_key {
-        cfg_str += format!("preshared_key = \"{preshared}\"\n").as_str();
-        cfg_raw.preshared_key = preshared;
+        cfg.preshared_key = preshared;
     }
 
-    (cfg_str, cfg_raw, Some(public))
+    (cfg, Some(public))
 }

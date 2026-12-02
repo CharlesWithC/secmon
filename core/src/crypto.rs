@@ -184,7 +184,7 @@ impl<S: IOSerialized> IOSerialized for NoisyStream<S> {
 }
 
 /// Key with base64 encoding and decoding.
-#[derive(Clone, Copy, PartialOrd, Ord, PartialEq, Eq, Default)]
+#[derive(Clone, Copy, PartialOrd, Ord, PartialEq, Eq, Hash, Default)]
 pub struct Key(pub [u8; NOISE_KEYLEN]);
 
 impl Key {

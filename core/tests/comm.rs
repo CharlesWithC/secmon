@@ -43,12 +43,12 @@ fn sanity_check() -> Result<()> {
 
     // spawn hub and node
     println!("Spawning hub and node daemons");
-    let (cfg_hub, _, cfg_node, _) = utils::config::config_full(&node_hostname, false, false, false);
+    let mut config = utils::config::config_full(&node_hostname, false, false, false);
     let (mut _child_hub, _out_hub) =
-        utils::spawn_daemon(utils::Daemon::Hub, &cfg_hub, sock.as_path())?;
+        utils::spawn_daemon(utils::Daemon::Hub, &config, sock.as_path())?;
     utils::wait::hub_up(&_out_hub)?;
     let (mut _child_node, _out_node) =
-        utils::spawn_daemon(utils::Daemon::Node, &cfg_node, sock.as_path())?;
+        utils::spawn_daemon(utils::Daemon::Node, &config, sock.as_path())?;
     utils::wait::node_up(&_out_node)?;
 
     // test list nodes
@@ -69,7 +69,7 @@ fn sanity_check() -> Result<()> {
     // test node reconnect
     println!("Respawning node");
     let (mut _child_node, _out_node) =
-        utils::spawn_daemon(utils::Daemon::Node, &cfg_node, sock.as_path())?;
+        utils::spawn_daemon(utils::Daemon::Node, &config, sock.as_path())?;
     utils::wait::node_up(&_out_node)?;
     assert_one_node(true)?;
 
@@ -77,15 +77,13 @@ fn sanity_check() -> Result<()> {
     // simple replace works a long way
     println!("Restarting hub with non-default config");
     println!("Hint: disconnect_grade_period=1, assume_hostname_unique=false");
-    let cfg_hub = cfg_hub.replace(
-        "[hub]",
-        "[hub]\ndisconnect_grace_period=1\nassume_hostname_unique=false\n",
-    );
+    config.hub.disconnect_grace_period = 1;
+    config.hub.assume_hostname_unique = false;
     println!("Killing hub");
     _child_hub.kill()?; // we don't kill node; we let it auto reconnect
     println!("Spawning hub");
     let (mut _child_hub, _out_hub) =
-        utils::spawn_daemon(utils::Daemon::Hub, &cfg_hub, sock.as_path())?;
+        utils::spawn_daemon(utils::Daemon::Hub, &config, sock.as_path())?;
     utils::wait::hub_up(&_out_hub)?;
     utils::wait::node_up(&_out_node)?;
     assert_one_node(true)?;
@@ -95,7 +93,7 @@ fn sanity_check() -> Result<()> {
     _child_node.kill()?;
     utils::wait::node_down(&_out_hub)?;
     let (mut _child_node, _out_node) =
-        utils::spawn_daemon(utils::Daemon::Node, &cfg_node, sock.as_path())?;
+        utils::spawn_daemon(utils::Daemon::Node, &config, sock.as_path())?;
     utils::wait::node_up(&_out_node)?;
     let nodes = list_nodes!();
     assert!(

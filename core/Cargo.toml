@@ -24,15 +24,17 @@ users = "0.11.0"
 wait-timeout = "0.2.1"
 
 [dev-dependencies]
-secmon = { path = ".", features = ["fault-injection"] } # enable fault-injection for tests
-secmon-utils = { path = "../utils" } # reuse util functions for testing
+secmon = { path = ".", features = ["fault-injection", "config-serialization"] }
+secmon-utils = { path = "../utils" }
 cargo-husky = { version = "1", features = ["user-hooks"] }
 portpicker = "0.1.1"
 tempfile = "3.27.0"
 rand = "0.10.4"
 
 [features]
-fault-injection = []    # for testing purposes
+fault-injection = []        # for testing purposes
+config-serialization = []   # for testing and debug purposes
+# note: re-serialized config may not be same as original, say defaults/ordering
 
 [lib]
 test = false            # disable non-existent unit tests
