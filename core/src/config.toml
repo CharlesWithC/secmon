@@ -13,14 +13,15 @@ disconnect_grace_period = 300           # in seconds
 
 # replace a disconnected node if it reconnects with the same hostname
 # otherwise treat all new connections as new nodes
+# if true but nodes with same hostname exist, they may contend / break conn
 assume_hostname_unique = true
 
 # noise protocol configuration for hub
 [hub.noise]
 enable = false                          # if false, then plaintext tcp is used
 
-private_key = ""                        # 32-bit private key for hub
-preshared_key = ""                      # optional; 32-bit global preshared key
+private_key = ""                        # 32-byte private key for hub
+preshared_key = ""                      # optional; 32-byte preshared key
 
 # whether to whitelist nodes
 # if true, then node public keys must be set in hub.noise.node_whitelist
@@ -61,10 +62,10 @@ command_execute_timeout = 30            # in seconds; use 0 to disable
 [node.noise]
 enable = false
 
-private_key = ""                        # 32-bit private key for node
-hub_public_key = ""                     # 32-bit public key from hub
+private_key = ""                        # 32-byte private key for node
+hub_public_key = ""                     # 32-byte public key from hub
 
-preshared_key = ""                      # optional; 32-bit global preshared key
+preshared_key = ""                      # optional; 32-byte preshared key
 
 # label-command pairs for whitelisted commands
 # label should not start with '-' which can conflict with command line options

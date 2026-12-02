@@ -49,6 +49,8 @@ pub struct HubConfig {
     /// If true, replace a disconnected node if it reconnects with the same hostname.
     ///
     /// Otherwise, treat all new connections as new nodes.
+    ///
+    /// Note: If this is `true` but there are nodes with same hostname, then they may contend and break each other's connection.
     pub assume_hostname_unique: bool,
 
     /// Noise protocol configuration.

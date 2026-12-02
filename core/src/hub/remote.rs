@@ -40,7 +40,7 @@ fn handle_new_node(
     let mut guard = hub_state.lock().unwrap();
     let (ref mut counter, ref mut nodes, _) = *guard;
 
-    // optionally remove possibly disconnected node of same hostname
+    // optionally remove possibly disconnected (and connected) node of same hostname
     if get_config!(hub).assume_hostname_unique {
         nodes.retain(|(node, _)| node.hostname != *hostname);
     }
@@ -289,6 +289,19 @@ fn thread_main(stream: TcpStream, hub_state: &HubStateMutex) -> Result<()> {
     })?;
 
     thread::scope(|s| {
+        // note: we spawn the following threads here
+        // 1. handle local commands
+        //    - forward serialized commands to node
+        //    - send non-serialized commands through channel to thread [2]
+        // 2. forward non-serialized commands to node
+        //    - ensure that only one non-serialied command is executed at a time
+        // 3. forward all node response to client
+        // note: the main tcp stream receiver uses a blocking loop, and forwards
+        //       filtered node response through channel to thread [3]
+        // in cleanup when main receiver exits, thread [3] is terminated immediately;
+        // thread [2] is terminated after hub state is updated to drop receiver for client;
+        // thread [1] is terminated is terminated after clearing buffer + pinging condvar
+
         // sender & receiver for stream reader (`sr`)
         // everything received by stream would be either handled locally or sent to `sr_s`
         // command handler should use `sr_r` to receive command responses
@@ -500,7 +513,7 @@ fn thread_cleanup(hub_state: HubStateMutex, cleanup_state: CleanupStateMutex) {
 
             assert!(
                 lock.lock().unwrap().remove(0).0 == serial,
-                "order of nodes in queue has changed"
+                "order of nodes in cleanup queue has changed"
             );
 
             let mut guard = hub_state.lock().unwrap();

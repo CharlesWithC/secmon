@@ -57,4 +57,4 @@ This project was built with minimal llm-generated code and zero agentic programm
 
 This project is intended to be a minimal experiment without scope creep, i.e. the program shall have minimal execution footprint, and shall not heavily overlap with what others have already built. Unnecessary features shall not be introduced.
 
-`cargo-husky` is used to install a pre-commit hook that runs typo check (with `typos-cli`), `cargo fmt`, and `cargo clippy`. The hook is installed when `cargo test` is first ran, and may be manually removed by deleting `.git/hooks/pre-commit`. The hook only raises warnings and does not modify any files.
+`cargo-husky` is used to install a pre-commit hook that runs `cargo test`, typo check (with `typos-cli`), `cargo fmt`, and `cargo clippy`. The hook is installed when `cargo test` is first ran, and may be manually removed by deleting `.git/hooks/pre-commit`. The hook only raises warnings and does not modify any files.
