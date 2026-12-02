@@ -1,13 +1,17 @@
 #!/bin/sh
 set -e
 
-cargo test
-
-command -v typos >/dev/null || { echo "missing binaries for typo check: cargo install typos-cli --locked"; exit 1; }
+# run typo and fmt check
+command -v typos >/dev/null || { echo "missing binary: cargo install typos-cli --locked"; exit 1; }
 typos
 cargo fmt --all -- --check
 
+# run clippy
 # default features (i.e. no features for testing/debug purposes)
 cargo clippy --workspace --all-targets -- -D warnings
 # all features
 cargo clippy --workspace --all-targets --all-features -- -D warnings
+
+# run tests last
+command -v typos >/dev/null || { echo "missing binary: cargo install nextest --locked"; exit 1; }
+cargo nextest run

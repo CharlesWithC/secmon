@@ -9,21 +9,24 @@
 #![allow(dead_code)] // make linters happy
 
 use anyhow::{Result, anyhow};
+use secmon::models::hub as hub_models;
+use secmon_utils::client as client_utils;
 use std::fmt;
-use std::io::{self, BufRead, BufReader, PipeReader, Write};
+use std::fs;
+use std::io::{self, Write};
 use std::path::{Path, PathBuf};
 use std::process::Command;
 use std::time::Duration;
 use tempfile::{NamedTempFile, TempDir, tempdir};
 
-use crate::utils::child::AutokillChild;
+use crate::utils::child::DaemonChild;
 
 pub mod child;
 pub mod config;
 pub mod wait;
 
 pub const LAUNCH_TIMEOUT: Duration = Duration::from_millis(1000); // timeout for hub/node launch
-pub const CONNECT_TIMEOUT: Duration = Duration::from_millis(3000); // timeout for node to reconnect to hub
+pub const CONNECT_TIMEOUT: Duration = Duration::from_millis(3000); // timeout for node to connect/reconnect to hub
 pub const DISCONNECT_TIMEOUT: Duration = Duration::from_millis(1000); // timeout for hub to detect that a node disconnected
 
 pub enum Daemon {
@@ -52,14 +55,12 @@ impl fmt::Display for Daemon {
 
 /// Writes config to tempfile and spawns hub or node.
 ///
-/// Return value is a tuple: (child, output pipe).
-///
 /// Note: Config file is deleted at function return, since we do not need to preserve it.
 pub fn spawn_daemon(
     daemon: Daemon,
     config: &secmon::config::Config,
     sock_path: &Path,
-) -> Result<(AutokillChild, PipeReader)> {
+) -> Result<DaemonChild> {
     let config_str = toml::to_string(&config)?;
     let mut config_file = NamedTempFile::new()?;
     config_file.write_all(config_str.as_bytes())?;
@@ -70,36 +71,24 @@ pub fn spawn_daemon(
         daemon.to_string().as_str(),
         "-c",
         config_file.path().to_str().unwrap(),
-        "--unix-socket",
+        "--unix-socket", // note: this is ignored by node daemon
         sock_path.to_str().unwrap(),
     ]);
-    println!(
-        "Using args {:?}",
-        cmd.get_args()
-            .map(|a| a.to_string_lossy().into_owned())
-            .collect::<Vec<String>>()
-    );
-    let (child, reader) = spawn_cmd(cmd)?;
-    wait::wait_text_with_deadline(&reader, "Using config", LAUNCH_TIMEOUT)
+    let mut child = DaemonChild::spawn(&mut cmd)?;
+    wait::wait_for(&mut child, "Using config", LAUNCH_TIMEOUT)
         .map_err(|_| anyhow!("{daemon} daemon did not load config within time limit"))?;
 
-    Ok((child, reader))
+    Ok(child)
 }
 
-/// Spawns `cmd` with `stdout` and `stderr` merged to one pipe.
-pub fn spawn_cmd(mut cmd: Command) -> io::Result<(AutokillChild, PipeReader)> {
-    let (reader, writer) = io::pipe()?;
-    let cmd = cmd.stdout(writer.try_clone()?).stderr(writer);
-    let child = AutokillChild::spawn(cmd)?;
-    Ok((child, reader))
+/// Returns thread count from `/proc/{pid}/task`.
+pub fn thread_count(pid: u32) -> io::Result<usize> {
+    Ok(fs::read_dir(format!("/proc/{pid}/task"))?.count())
 }
 
-/// Debug helper to drain and print `reader` (note: this may block).
-pub fn drain_and_print(reader: PipeReader) -> io::Result<()> {
-    for line in BufReader::new(reader).lines() {
-        println!("{}", line?);
-    }
-    Ok(())
+/// Returns open FD count from `/proc/{pid}/fd`.
+pub fn open_fd_count(pid: u32) -> io::Result<usize> {
+    Ok(fs::read_dir(format!("/proc/{pid}/fd"))?.count())
 }
 
 /// Creates a tempdir for secmon socket, and returns (tempdir, socket path).
@@ -113,4 +102,10 @@ pub fn make_sock_dir() -> Result<(TempDir, PathBuf)> {
     let dir = tempdir()?;
     let sock = dir.path().join("secmon.sock");
     Ok((dir, sock))
+}
+
+/// Helper function that wraps `utils::client`.
+pub fn list_nodes(socket_path: &String) -> Result<Vec<hub_models::Node>> {
+    client_utils::list_nodes_override(Some(socket_path))
+        .map_err(|e| anyhow::anyhow!("list_nodes: {e}"))
 }

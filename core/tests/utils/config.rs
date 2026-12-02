@@ -1,14 +1,23 @@
+use rand::distr::{Alphanumeric, SampleString};
 use secmon::config;
 use secmon::crypto::Key;
 use secmon::utils::{gen_keypair, gen_psk};
 
-/// Generates and returns merged config for hub and node.
+/// Helper function to generate a random 8-character string for node hostname.
+pub fn random_hostname() -> String {
+    Alphanumeric.sample_string(&mut rand::rng(), 8)
+}
+
+/// Generates and returns config for hub and multiple nodes.
+///
+/// Note: If `enable_node_whitelist = false` and `num_nodes > 1`, then node keys are reused to improve performance.
+/// (Keys should not be reused in production, but tests don't benefit from random keys.)
 pub fn config_full(
-    node_hostname: &str,
+    num_nodes: usize,
     enable_noise: bool,
     enable_noise_psk: bool,
     enable_node_whitelist: bool,
-) -> config::Config {
+) -> (config::HubConfig, Vec<config::NodeConfig>) {
     let port = portpicker::pick_unused_port().expect("no ports free");
 
     let mut hub_public_key: Option<Key> = None;
@@ -23,30 +32,43 @@ pub fn config_full(
         preshared_key = Some(noise_raw.preshared_key);
         cfg_hub.noise = noise_raw;
     }
-
-    let mut node_public_key: Option<Key> = None;
-    let mut cfg_node = config::NodeConfig {
-        hub_port: port,
-        hostname: node_hostname.to_owned(),
-        ..Default::default()
-    };
-    if enable_noise {
-        let (noise_raw, public_key) =
-            config_node_noise(enable_noise, hub_public_key, preshared_key);
-        node_public_key = public_key;
-        cfg_node.noise = noise_raw;
-    }
-
     if enable_node_whitelist {
-        cfg_hub =
-            config_hub_node_whitelist(cfg_hub, node_hostname.to_owned(), node_public_key.unwrap());
+        cfg_hub.noise.use_whitelist = true;
     }
 
-    config::Config {
-        hub: cfg_hub,
-        node: cfg_node,
-        ..Default::default()
+    let mut cfg_nodes = Vec::<config::NodeConfig>::new();
+    for idx in 0..num_nodes {
+        let hostname = random_hostname();
+
+        let mut node_public_key: Option<Key> = None;
+        let mut cfg_node = config::NodeConfig {
+            hub_port: port,
+            hostname: hostname.clone(),
+            ..Default::default()
+        };
+        if enable_noise {
+            if !enable_node_whitelist && idx >= 1 {
+                // reuse node keys when whitelist is disabled
+                cfg_node.noise = cfg_nodes.first().cloned().unwrap().noise;
+            } else {
+                let (noise_raw, public_key) =
+                    config_node_noise(enable_noise, hub_public_key, preshared_key);
+                node_public_key = public_key;
+                cfg_node.noise = noise_raw;
+            }
+        }
+
+        if enable_node_whitelist {
+            cfg_hub
+                .noise
+                .node_whitelist
+                .insert(node_public_key.unwrap(), hostname.clone());
+        }
+
+        cfg_nodes.push(cfg_node);
     }
+
+    (cfg_hub, cfg_nodes)
 }
 
 /// Generates and returns (config, public key) for `hub.noise`.

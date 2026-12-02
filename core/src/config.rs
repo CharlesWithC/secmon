@@ -36,7 +36,7 @@ macro_rules! __get_config {
 }
 pub use crate::__get_config as get_config;
 
-#[derive(Debug, Deserialize, Default)]
+#[derive(Debug, Clone, Deserialize, Default)]
 #[cfg_attr(feature = "config-serialization", derive(Serialize))]
 #[serde(default)]
 pub struct Config {
@@ -45,7 +45,7 @@ pub struct Config {
     pub client: ClientConfig,
 }
 
-#[derive(Debug, Deserialize)]
+#[derive(Debug, Clone, Deserialize)]
 #[cfg_attr(feature = "config-serialization", derive(Serialize))]
 #[serde(default, deny_unknown_fields)]
 pub struct HubConfig {
@@ -80,7 +80,7 @@ impl Default for HubConfig {
     }
 }
 
-#[derive(Debug, Deserialize)]
+#[derive(Debug, Clone, Deserialize)]
 #[cfg_attr(feature = "config-serialization", derive(Serialize))]
 #[serde(default, deny_unknown_fields)]
 pub struct HubNoise {
@@ -135,7 +135,7 @@ impl Default for HubNoise {
     }
 }
 
-#[derive(Debug, Deserialize)]
+#[derive(Debug, Clone, Deserialize)]
 #[cfg_attr(feature = "config-serialization", derive(Serialize))]
 #[serde(default, deny_unknown_fields)]
 pub struct NodeConfig {
@@ -201,7 +201,7 @@ impl Default for NodeConfig {
     }
 }
 
-#[derive(Deserialize)]
+#[derive(Clone, Deserialize)]
 #[cfg_attr(feature = "config-serialization", derive(Serialize))]
 #[serde(rename_all = "lowercase")]
 pub enum NodeResource {
@@ -230,7 +230,7 @@ impl fmt::Display for NodeResource {
     }
 }
 
-#[derive(Debug, Deserialize)]
+#[derive(Debug, Clone, Deserialize)]
 #[cfg_attr(feature = "config-serialization", derive(Serialize))]
 #[serde(default, deny_unknown_fields)]
 pub struct NodeNoise {
@@ -271,7 +271,7 @@ impl Default for NodeNoise {
     }
 }
 
-#[derive(Debug, Deserialize)]
+#[derive(Debug, Clone, Deserialize)]
 #[cfg_attr(feature = "config-serialization", derive(Serialize))]
 #[serde(default, deny_unknown_fields)]
 pub struct ClientConfig {
@@ -309,7 +309,7 @@ pub struct ClientConfig {
     pub group_order_override: HashMap<String, usize>,
 }
 
-#[derive(Debug, Deserialize)]
+#[derive(Debug, Clone, Deserialize)]
 #[cfg_attr(feature = "config-serialization", derive(Serialize))]
 #[serde(rename_all = "kebab-case")]
 pub enum NodeOrderKey {

@@ -140,8 +140,8 @@ fn update_hub_state(
 
         None
     } else {
-        eprintln!("{address} ({hostname}) is not a recognized node");
         drop(guard); // unlock mutex before trying to lock it again
+        eprintln!("{address} ({hostname}) is not a recognized node");
         Some(handle_new_node(address, hostname, group, hub_state))
     }
 }
