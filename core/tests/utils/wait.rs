@@ -78,11 +78,7 @@ pub fn wait_for(reader: &mut PipeReader, text: &str) -> Result<()> {
             Ok(n) => {
                 buffer.drain(..buffer.len().saturating_sub(target.len().saturating_sub(1)));
                 buffer.extend_from_slice(&chunk[..n]);
-                if buffer
-                    .windows(target.len())
-                    .find(|w| *w == target)
-                    .is_some()
-                {
+                if buffer.windows(target.len()).any(|w| w == target) {
                     return Ok(());
                 }
             }

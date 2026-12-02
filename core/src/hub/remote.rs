@@ -294,13 +294,13 @@ fn thread_main(stream: TcpStream, hub_state: &HubStateMutex) -> Result<()> {
         //    - forward serialized commands to node
         //    - send non-serialized commands through channel to thread [2]
         // 2. forward non-serialized commands to node
-        //    - ensure that only one non-serialied command is executed at a time
+        //    - ensure that only one non-serialized command is executed at a time
         // 3. forward all node response to client
         // note: the main tcp stream receiver uses a blocking loop, and forwards
         //       filtered node response through channel to thread [3]
         // in cleanup when main receiver exits, thread [3] is terminated immediately;
-        // thread [2] is terminated after hub state is updated to drop receiver for client;
-        // thread [1] is terminated is terminated after clearing buffer + pinging condvar
+        // thread [1] is terminated after hub state is updated to drop receiver for client;
+        // thread [2] is terminated after clearing buffer + pinging condvar
 
         // sender & receiver for stream reader (`sr`)
         // everything received by stream would be either handled locally or sent to `sr_s`
@@ -493,7 +493,7 @@ fn thread_main(stream: TcpStream, hub_state: &HubStateMutex) -> Result<()> {
 
 /// Cleanup thread function for removing disconnected nodes after grace period.
 ///
-/// Thia assumes the following:
+/// This assumes the following:
 /// - grace period is a constant, i.e. later disconnected nodes shall be removed later
 /// - nodes in cleanup queue are sorted by increasing expire time (i.e. disconnected time)
 ///
