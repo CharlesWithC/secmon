@@ -1,4 +1,4 @@
-use anyhow::Result;
+use anyhow::{Result, bail};
 use chrono::{DateTime, Local, NaiveDateTime};
 use std::process::Command;
 use std::time::{Duration, SystemTime, UNIX_EPOCH};
@@ -110,11 +110,14 @@ pub fn get_wg_peers() -> Result<Vec<WgPeer>, String> {
 ///       Also, you should NOT allow password login in ssh at all!
 pub fn parse_journalctl_log(line: String) -> Result<Option<AuthLog>> {
     let parts = line.split_whitespace().collect::<Vec<_>>();
+    if parts.len() <= 3 {
+        bail!("Malformed journalctl line: {line}");
+    }
 
     let dt = DateTime::parse_from_str(parts[0], "%Y-%m-%dT%H:%M:%S%z")?;
     let time: SystemTime = dt.into();
 
-    let process = parts[2][..parts[2].len() - 1].to_owned();
+    let process = parts[2][..parts[2].len().saturating_sub(1)].to_owned();
 
     match parts.as_slice()[3..] {
         #[rustfmt::skip]
@@ -168,7 +171,7 @@ pub fn parse_journalctl_log(line: String) -> Result<Option<AuthLog>> {
                 process,
                 user: user.to_owned(),
                 detail: AuthLogDetail::SuFail {
-                    target_user: target_user[..target_user.len() - 1].to_owned(),
+                    target_user: target_user.split(")").next().unwrap().to_owned(),
                 },
             })),
         #[rustfmt::skip]

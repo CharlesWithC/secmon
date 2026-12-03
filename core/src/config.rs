@@ -61,7 +61,7 @@ pub struct HubConfig {
     ///
     /// Otherwise, treat all new connections as new nodes.
     ///
-    /// Note: If this is `true` but there are nodes with same hostname, then they may contend and break each other's connection.
+    /// Note: If this is `true` but there are nodes with same hostname, then they would contend and break each other's connection.
     pub assume_hostname_unique: bool,
 
     /// Noise protocol configuration.

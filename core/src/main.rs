@@ -36,6 +36,10 @@ Options:
 ///
 /// Returns `Ok(true)` if command is handled, `Ok(false)` if command is not handled, and `Err` is an error occurred.
 fn handle_simple_command(args: &[String]) -> Result<bool> {
+    if args.len() == 1 {
+        bail!("{USAGE}");
+    }
+
     match args.get(1).unwrap().as_str() {
         "genkey" => {
             match args

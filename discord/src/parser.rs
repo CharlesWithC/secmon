@@ -16,8 +16,10 @@ pub fn parse_node_update(node: &Node, data: &NodeUpdate) -> Option<Embed> {
         ( $process:expr ) => {
             format!(
                 "`{}`",
-                $process[$process.find("[").unwrap() + 1..$process.find("]").unwrap() - 1]
-                    .to_owned()
+                $process
+                    .split_once('[')
+                    .and_then(|(_, r)| r.split_once(']'))
+                    .map_or_else(|| "unknown".to_owned(), |(l, _)| l.to_owned())
             )
         };
     }

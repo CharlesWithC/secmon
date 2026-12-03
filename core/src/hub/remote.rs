@@ -199,14 +199,13 @@ fn thread_main(stream: TcpStream, hub_state: &HubStateMutex) -> Result<()> {
             watchdog_rx,
             NOISE_HANDSHAKE_MAXTIME,
             || {},
+            || {},
             move || {
                 println!(
                     "{address} failed to complete noise protocol handshake (timeout after {} seconds)",
                     NOISE_HANDSHAKE_MAXTIME.as_secs()
                 );
-                killer
-                    .shutdown(Shutdown::Both)
-                    .expect("shutdown should succeed");
+                let _ = killer.shutdown(Shutdown::Both);
             },
         );
 

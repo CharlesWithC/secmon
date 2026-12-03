@@ -1,5 +1,5 @@
 use anyhow::{Result, anyhow, bail};
-use crossbeam_channel::Receiver;
+use crossbeam_channel::{Receiver, RecvTimeoutError};
 use serde::de::DeserializeOwned;
 use snow::Builder;
 use std::cmp::Ordering;
@@ -124,20 +124,21 @@ pub fn is_streaming_response(response: &Response) -> bool {
 /// Spawns a thread to check if anything is sent over `channel` within `deadline`.
 ///
 /// If yes, then call `callback_success`. Otherwise, call `callback_fail`.
-pub fn deadline_watchdog<F, G>(
+pub fn deadline_watchdog<F, G, H>(
     rx: Receiver<()>,
     deadline: Duration,
     callback_success: F,
-    callback_fail: G,
+    callback_failure: G,
+    callback_timeout: H,
 ) where
     F: FnOnce() + Send + 'static,
     G: FnOnce() + Send + 'static,
+    H: FnOnce() + Send + 'static,
 {
-    thread::spawn(move || {
-        match rx.recv_timeout(deadline) {
-            Ok(_) => callback_success(), // success if anything is received
-            Err(_) => callback_fail(), // disconnect (rx is dropped) or timeout (deadline is reached)
-        }
+    thread::spawn(move || match rx.recv_timeout(deadline) {
+        Ok(_) => callback_success(),
+        Err(RecvTimeoutError::Disconnected) => callback_failure(),
+        Err(RecvTimeoutError::Timeout) => callback_timeout(),
     });
 }
 

@@ -42,7 +42,6 @@ Options:
 fn build_bot() -> &'static Bot {
     let mut config_builder = ureq::config::Config::builder()
         .http_status_as_error(false)
-        .ip_family(ureq::config::IpFamily::Ipv4Only)
         .timeout_global(Some(Duration::from_secs(500)));
     if get_config!(telegram).ipv4_only {
         println!("[NOTE] IPV4ONLY is enabled");

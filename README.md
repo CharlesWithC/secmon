@@ -41,13 +41,11 @@ Client 2 <-----------| |-----------> Node 2
 
 Binaries may be built with `cargo build --release` and should be installed and configured on servers manually. They may also be made to launch automatically with `systemctl`. Note that the program must be restarted when the config changes, as it does not listen to signals such as `SIGUSR1` for reloading config.
 
-By default, unix socket `/run/user/<uid>/secmon.sock` or `/run/secmon.sock` (for root) is used for communications between hub daemon and client/integration. This may be overridden by `SECMON_SOCK` environment variable.
-
 ## The Philosophy (Data Monitored)
 
 Two types of data are monitored: `stored` and `tracked-but-not-stored` (aka `tracked-only`). Stored data is part of the persistent node state and may be fetched at any time, and is also broadcasted to subscribed clients on updates. Tracked-only data is only broadcasted to subscribed clients, and is not stored by `hub` or `node` (that said, client might store such data if needed).
 
-This design aligns with the principle of this project of being a "monitor" rather than a "log viewer". That is, the project is supposed to monitor and notify changes, rather than serve as a portal to read remote logs.
+This design aligns with the principle of this project of being a "monitor" rather than a "log viewer", i.e. the project is supposed to monitor and notify changes, rather than serve as a portal to read remote logs. That being said, if the node's link is down and the node is unable to broadcast an update, then it would not attempt to retry (at application layer), because it doesn't know when the link may come back up, and the update is likely already outdated when link is back up.
 
 `who` and `wg` data are stored because they are polled and thus must be stored to compare changes. The "storage" is a by-product of polling, despite the data turning out to be interesting to be stored for efficient fetching/displaying in cli client.
 

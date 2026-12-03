@@ -16,7 +16,7 @@ disconnect_grace_period = 300           # in seconds
 
 # replace a disconnected node if it reconnects with the same hostname
 # otherwise treat all new connections as new nodes
-# if true but nodes with same hostname exist, they may contend / break conn
+# if true but nodes with same hostname exist, they would contend
 assume_hostname_unique = true
 
 # noise protocol configuration for hub

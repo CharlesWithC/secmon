@@ -317,17 +317,33 @@ fn run_journalctl(
 
     let reader = BufReader::new(stdout);
     for line in reader.lines().map_while(Result::ok) {
-        if let Some(log) = crate::node::data::parse_journalctl_log(line)? {
-            let result = sw_s.send(Response::NodeUpdate(NodeUpdate {
-                sessions: None,
-                wg_peers: None,
-                auth_log: Some(Ok(log)),
-                event: None,
-            }));
-            if result.is_err() {
-                // channel closed, return
-                // error should only be propagated on "actual" error (e.g. when collecting/parsing data)
-                return Ok(());
+        // blocking loop
+        // return early only if channel for sending `NodeUpdate` is closed
+        match crate::node::data::parse_journalctl_log(line) {
+            Ok(Some(log)) => {
+                let result = sw_s.send(Response::NodeUpdate(NodeUpdate {
+                    sessions: None,
+                    wg_peers: None,
+                    auth_log: Some(Ok(log)),
+                    event: None,
+                }));
+                if result.is_err() {
+                    return Ok(());
+                }
+            }
+            Ok(None) => {}
+            Err(e) => {
+                let result = sw_s.send(Response::NodeUpdate(NodeUpdate {
+                    sessions: None,
+                    wg_peers: None,
+                    auth_log: Some(Err(NodeDataError::Message(format!(
+                        "Error parsing journalctl output: {e}"
+                    )))),
+                    event: None,
+                }));
+                if result.is_err() {
+                    return Ok(());
+                }
             }
         }
     }
@@ -362,22 +378,8 @@ pub fn handle_journalctl(
     sw_s: &Sender<Response>,
     child_opt_mutex: &Arc<Mutex<Option<process::Child>>>,
 ) -> bool {
-    use std::panic::{AssertUnwindSafe, catch_unwind};
-    match catch_unwind(AssertUnwindSafe(|| run_journalctl(sw_s, child_opt_mutex))) {
-        Ok(result) => {
-            if let Err(e) = result {
-                let _ = sw_s.send(Response::NodeUpdate(NodeUpdate {
-                    sessions: None,
-                    wg_peers: None,
-                    auth_log: Some(Err(NodeDataError::Message(format!(
-                        "Error processing journalctl data: {e}"
-                    )))),
-                    event: None,
-                }));
-                return false;
-            }
-            true
-        }
+    match run_journalctl(sw_s, child_opt_mutex) {
+        Ok(_) => true,
         Err(e) => {
             let _ = sw_s.send(Response::NodeUpdate(NodeUpdate {
                 sessions: None,

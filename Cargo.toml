@@ -2,6 +2,3 @@
 members = ["core", "discord", "http", "telegram", "utils"]
 
 resolver = "3"
-
-[profile.release]
-panic = 'abort'
