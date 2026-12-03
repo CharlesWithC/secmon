@@ -170,7 +170,7 @@ pub fn handle_command(
                         sw_s.send(Response::Result {
                             serial,
                             status: ResultStatus::Failure,
-                            output: format!("Failed to parse command for '{command_label}'"),
+                            output: format!("Failed to parse command for {command_label:?}"),
                         })?;
                     }
                 },
@@ -178,7 +178,7 @@ pub fn handle_command(
                     sw_s.send(Response::Result {
                         serial,
                         status: ResultStatus::Failure,
-                        output: format!("'{command_label}' is not an allowed command"),
+                        output: format!("{command_label:?} is not an allowed command"),
                     })?;
                 }
             }

@@ -124,7 +124,7 @@ fn handle_message(
                     .command_allowlist
                     .contains(&command_label)
                 {
-                    send_message(Some(format!("'{command_label}' is not an allowed command")));
+                    send_message(Some(format!("{command_label:?} is not an allowed command")));
                     return Ok(());
                 }
 

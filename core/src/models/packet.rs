@@ -93,7 +93,7 @@ pub enum Response {
 }
 
 /// Status of a streamed result
-#[derive(Serialize, Deserialize, Clone)]
+#[derive(Serialize, Deserialize, Clone, PartialEq, Eq)]
 pub enum ResultStatus {
     Pending,
     Timeout,

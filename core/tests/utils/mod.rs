@@ -52,6 +52,20 @@ impl fmt::Display for Daemon {
     }
 }
 
+/// Helper function to spawn hub and node daemon and ensure both are up.
+///
+/// Returns tuple `(child_hub, child_node)`.
+pub fn spawn_pair(
+    config: &secmon::config::Config,
+    unix_socket_path: &TempSocket,
+) -> Result<(DaemonChild, DaemonChild)> {
+    let mut child_hub = spawn_daemon(Daemon::Hub, config, unix_socket_path)?;
+    child_hub.wait_for_hub_up()?;
+    let mut child_node = spawn_daemon(Daemon::Node, config, unix_socket_path)?;
+    child_node.wait_for_node_up()?;
+    Ok((child_hub, child_node))
+}
+
 /// Writes config to tempfile and spawns hub or node.
 ///
 /// Note: Config file is deleted at function return, since we do not need to preserve it.

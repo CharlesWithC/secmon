@@ -14,9 +14,9 @@ macro_rules! __match_response {
         match $response {
             $pattern => Ok($return),
             secmon::models::hub::ClientResponse::Error(e) => {
-                Err(anyhow!("Unable to {}: {}", $action, e))
+                Err(anyhow::anyhow!("Unable to {}: {}", $action, e))
             }
-            _ => Err(anyhow!(
+            _ => Err(anyhow::anyhow!(
                 "Unable to {}: Invalid hub daemon response: {}",
                 $action,
                 $response

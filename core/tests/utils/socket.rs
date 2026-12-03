@@ -1,5 +1,6 @@
 use anyhow::Result;
 use secmon::models::hub as hub_models;
+use secmon::models::packet as packet_models;
 use secmon_utils::client as client_utils;
 use std::path::PathBuf;
 use tempfile::{TempDir, tempdir};
@@ -33,5 +34,29 @@ impl TempSocket {
     pub fn list_nodes(&self) -> Result<Vec<hub_models::Node>> {
         client_utils::list_nodes_override(Some(&self.path.clone().into_string().unwrap()))
             .map_err(|e| anyhow::anyhow!("list_nodes: {e}"))
+    }
+
+    /// Executes command on a specific node with given serial and returns result.
+    pub fn execute(
+        &self,
+        serial: u32,
+        command_label: String,
+        expires_in: u64,
+        stream: bool,
+    ) -> Result<packet_models::Response> {
+        match stream {
+            false => client_utils::raw_command_override(
+                Some(&self.path.clone().into_string().unwrap()),
+                serial,
+                packet_models::Request::Execute {
+                    serial: 0,
+                    command_label,
+                    stream,
+                },
+                expires_in,
+            )
+            .map_err(|e| anyhow::anyhow!("raw_command: {e}")),
+            true => panic!("streamed response is not yet supported"),
+        }
     }
 }

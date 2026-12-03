@@ -1,4 +1,5 @@
 use anyhow::Result;
+use secmon::models::packet as packet_models;
 use std::{thread, time::Duration};
 
 mod utils;
@@ -34,10 +35,7 @@ fn sanity_check() -> Result<()> {
 
     // spawn hub and node
     println!("Spawning hub and node daemons");
-    let mut child_hub = utils::spawn_daemon(utils::Daemon::Hub, &config, &socket)?;
-    child_hub.wait_for_hub_up()?;
-    let mut child_node = utils::spawn_daemon(utils::Daemon::Node, &config, &socket)?;
-    child_node.wait_for_node_up()?;
+    let (mut child_hub, mut child_node) = utils::spawn_pair(&config, &socket)?;
 
     // test list nodes
     assert_one_node(true)?;
@@ -113,9 +111,61 @@ fn sanity_check() -> Result<()> {
     Ok(())
 }
 
-// Test to ensure command allowlist functions properly.
-// #[test]
-// fn command_allowlist() {}
+/// Test node command allowlist.
+///
+/// Checks if node accepts whitelisted commands, and rejects non-whitelisted commands.
+#[test]
+fn command_allowlist() -> Result<()> {
+    const ALLOWED_COMMAND_LABEL: &str = "test";
+    const ALLOWED_COMMAND_OUTPUT: &str = "this is a test";
+    const RANDOM_COMMAND_LABEL: &str = "echo hello world";
+
+    // generate config
+    let socket = utils::socket::TempSocket::new()?;
+    let (cfg_hub, cfg_nodes) = utils::config::pair(1, false, false, false);
+    let mut config = utils::config::merge(cfg_hub, cfg_nodes.first().cloned().unwrap());
+    config.node.command_allowlist.insert(
+        ALLOWED_COMMAND_LABEL.to_owned(),
+        format!("echo {ALLOWED_COMMAND_OUTPUT:?}"),
+    );
+
+    // spawn hub and node
+    println!("Spawning hub and node daemons");
+    let (mut _child_hub, mut _child_node) = utils::spawn_pair(&config, &socket)?;
+
+    // get node serial
+    let nodes = socket.list_nodes()?;
+    let serial = nodes.first().expect("node should be connected").serial;
+
+    // test `ALLOWED_COMMAND_LABEL` command (in allowlist)
+    println!("Executing command {ALLOWED_COMMAND_LABEL:?} (in allowlist)");
+    let resp = socket.execute(serial, ALLOWED_COMMAND_LABEL.to_owned(), 0, false)?;
+    println!("Got {resp:?}");
+    if let packet_models::Response::Result { status, output, .. } = resp {
+        assert!(
+            status == packet_models::ResultStatus::Success && output == ALLOWED_COMMAND_OUTPUT,
+            "command execution should succeed with output {ALLOWED_COMMAND_OUTPUT:?}",
+        );
+    } else {
+        panic!("expected Response::Result, got {resp:?}");
+    }
+
+    // test `RANDOM_COMMAND_LABEL` command (not in allowlist)
+    println!("Executing command {RANDOM_COMMAND_LABEL:?} (not in allowlist)");
+    let resp = socket.execute(serial, RANDOM_COMMAND_LABEL.to_owned(), 0, false)?;
+    println!("Got {resp:?}");
+    if let packet_models::Response::Result { status, output, .. } = resp {
+        assert!(
+            status == packet_models::ResultStatus::Failure
+                && output == format!("{RANDOM_COMMAND_LABEL:?} is not an allowed command"),
+            "command execution should fail due to allowlist",
+        );
+    } else {
+        panic!("expected Response::Result, got {resp:?}");
+    }
+
+    Ok(())
+}
 
 // Test to ensure serialized commands can be executed in parallel.
 //
