@@ -75,8 +75,11 @@ pub fn spawn_daemon(
         sock_path.to_str().unwrap(),
     ]);
     let mut child = DaemonChild::spawn(&mut cmd)?;
-    wait::wait_for(&mut child, "Using config", LAUNCH_TIMEOUT)
-        .map_err(|_| anyhow!("{daemon} daemon did not load config within time limit"))?;
+    child.wait_for(
+        "Using config",
+        LAUNCH_TIMEOUT,
+        anyhow!("{daemon} daemon did not load config within time limit"),
+    )?;
 
     Ok(child)
 }

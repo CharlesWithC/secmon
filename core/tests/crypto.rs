@@ -1,6 +1,6 @@
 use std::{thread, time::Duration};
 
-use anyhow::Result;
+use anyhow::{Result, anyhow};
 
 use crate::utils::child::DaemonChild;
 use crate::utils::{CONNECT_TIMEOUT, DISCONNECT_TIMEOUT};
@@ -29,7 +29,7 @@ fn stress_test() -> Result<()> {
         },
         sock.as_path(),
     )?;
-    utils::wait::hub_up(&mut child_hub)?;
+    child_hub.wait_for_hub_up()?;
     let tc_s = utils::thread_count(child_hub.id())?;
     let fdc_s = utils::open_fd_count(child_hub.id())?;
     println!("tc = {tc_s}, fdc = {fdc_s}");
@@ -48,10 +48,10 @@ fn stress_test() -> Result<()> {
         )?;
         child_nodes.push(child_node);
     }
-    utils::wait::wait_for(
-        &mut child_hub,
+    child_hub.wait_for(
         format!("was assigned serial {NODE_COUNT}").as_str(),
         CONNECT_TIMEOUT,
+        anyhow!("node #{NODE_COUNT} did not connect to hub within time limit"),
     )?;
 
     // test list nodes

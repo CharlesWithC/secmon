@@ -42,9 +42,9 @@ fn sanity_check() -> Result<()> {
     // spawn hub and node
     println!("Spawning hub and node daemons");
     let mut child_hub = utils::spawn_daemon(utils::Daemon::Hub, &config, sock.as_path())?;
-    utils::wait::hub_up(&mut child_hub)?;
+    child_hub.wait_for_hub_up()?;
     let mut child_node = utils::spawn_daemon(utils::Daemon::Node, &config, sock.as_path())?;
-    utils::wait::node_up(&mut child_node)?;
+    child_node.wait_for_node_up()?;
 
     // test list nodes
     assert_one_node(true)?;
@@ -58,13 +58,13 @@ fn sanity_check() -> Result<()> {
     // test node disconnect
     println!("Killing node");
     child_node.kill()?;
-    utils::wait::node_down(&mut child_hub)?;
+    child_hub.wait_for_node_down()?;
     assert_one_node(false)?;
 
     // test node reconnect
     println!("Respawning node");
     let mut child_node = utils::spawn_daemon(utils::Daemon::Node, &config, sock.as_path())?;
-    utils::wait::node_up(&mut child_node)?;
+    child_node.wait_for_node_up()?;
     assert_one_node(true)?;
 
     // test with non-default hub config
@@ -77,16 +77,16 @@ fn sanity_check() -> Result<()> {
     child_hub.kill()?; // we don't kill node; we let it auto reconnect
     println!("Spawning hub");
     let mut child_hub = utils::spawn_daemon(utils::Daemon::Hub, &config, sock.as_path())?;
-    utils::wait::hub_up(&mut child_hub)?;
-    utils::wait::node_up(&mut child_node)?;
+    child_hub.wait_for_hub_up()?;
+    child_node.wait_for_node_up()?;
     assert_one_node(true)?;
 
     // test node disconnect and reconnect
     println!("Killing node");
     child_node.kill()?;
-    utils::wait::node_down(&mut child_hub)?;
+    child_hub.wait_for_node_down()?;
     let mut child_node = utils::spawn_daemon(utils::Daemon::Node, &config, sock.as_path())?;
-    utils::wait::node_up(&mut child_node)?;
+    child_node.wait_for_node_up()?;
     let nodes = utils::list_nodes(&socket_path)?;
     assert!(
         nodes.len() == 2,
@@ -101,7 +101,7 @@ fn sanity_check() -> Result<()> {
     // test disconnect grace period leading to clear
     println!("Killing node");
     child_node.kill()?;
-    utils::wait::node_down(&mut child_hub)?;
+    child_hub.wait_for_node_down()?;
     let mut ok = false;
     let mut wait_time = 0;
     let mut nodes = Vec::new();
