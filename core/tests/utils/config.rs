@@ -8,11 +8,20 @@ pub fn random_hostname() -> String {
     Alphanumeric.sample_string(&mut rand::rng(), 8)
 }
 
-/// Generates and returns config for hub and multiple nodes.
+/// Helper function to merge hub and node config.
+pub fn merge(config_hub: config::HubConfig, config_node: config::NodeConfig) -> config::Config {
+    config::Config {
+        hub: config_hub,
+        node: config_node,
+        ..Default::default()
+    }
+}
+
+/// Generates and returns a pair of config for hub and multiple nodes.
 ///
 /// Note: If `enable_node_whitelist = false` and `num_nodes > 1`, then node keys are reused to improve performance.
 /// (Keys should not be reused in production, but tests don't benefit from random keys.)
-pub fn config_full(
+pub fn pair(
     num_nodes: usize,
     enable_noise: bool,
     enable_noise_psk: bool,
@@ -27,7 +36,7 @@ pub fn config_full(
         ..Default::default()
     };
     if enable_noise {
-        let (noise_raw, public_key) = config_hub_noise(enable_noise, enable_noise_psk);
+        let (noise_raw, public_key) = hub_noise(enable_noise, enable_noise_psk);
         hub_public_key = public_key;
         preshared_key = Some(noise_raw.preshared_key);
         cfg_hub.noise = noise_raw;
@@ -52,7 +61,7 @@ pub fn config_full(
                 cfg_node.noise = cfg_nodes.first().cloned().unwrap().noise;
             } else {
                 let (noise_raw, public_key) =
-                    config_node_noise(enable_noise, hub_public_key, preshared_key);
+                    node_noise(enable_noise, hub_public_key, preshared_key);
                 node_public_key = public_key;
                 cfg_node.noise = noise_raw;
             }
@@ -76,7 +85,7 @@ pub fn config_full(
 /// If `enabled=false`, then noise is disabled and no keys are set.
 ///
 /// If `psk=false`, then preshared key is not set.
-pub fn config_hub_noise(enable: bool, enabled_psk: bool) -> (config::HubNoise, Option<Key>) {
+pub fn hub_noise(enable: bool, enabled_psk: bool) -> (config::HubNoise, Option<Key>) {
     let mut cfg = config::HubNoise::default();
     if !enable {
         // default config has noise disabled
@@ -96,24 +105,6 @@ pub fn config_hub_noise(enable: bool, enabled_psk: bool) -> (config::HubNoise, O
     (cfg, Some(public))
 }
 
-/// Returns updated hub config with `hub.noise.use_whitelist` and `hub.noise.node_whitelist` set.
-///
-/// Note: This only supports one node as we will only use one node in testing.
-pub fn config_hub_node_whitelist(
-    cfg: config::HubConfig,
-    node_hostname: String,
-    node_public_key: Key,
-) -> config::HubConfig {
-    let mut cfg = cfg;
-
-    cfg.noise.use_whitelist = true;
-    cfg.noise
-        .node_whitelist
-        .insert(node_public_key, node_hostname);
-
-    cfg
-}
-
 /// Generates and returns (config, public key) for `node.noise`.
 ///
 /// If `enabled=false`, then noise is disabled and no keys are set.
@@ -121,7 +112,7 @@ pub fn config_hub_node_whitelist(
 /// If `enable=true`, then `hub_public_key` must be set.
 ///
 /// `preshared_key` is optional and depends on hub config.
-pub fn config_node_noise(
+pub fn node_noise(
     enable: bool,
     hub_public_key: Option<Key>,
     preshared_key: Option<Key>,

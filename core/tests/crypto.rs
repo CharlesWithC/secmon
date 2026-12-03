@@ -14,10 +14,8 @@ mod utils;
 fn stress_test() -> Result<()> {
     const NODE_COUNT: usize = 1000;
 
-    let (_sockdir, sock) = utils::make_sock_dir()?;
-    let socket_path = sock.clone().into_string().unwrap();
-
-    let (cfg_hub, cfg_nodes) = utils::config::config_full(NODE_COUNT, true, true, false);
+    let socket = utils::socket::TempSocket::new()?;
+    let (cfg_hub, cfg_nodes) = utils::config::pair(NODE_COUNT, true, true, false);
 
     // spawn hub
     println!("Spawning hub daemon");
@@ -27,9 +25,10 @@ fn stress_test() -> Result<()> {
             hub: cfg_hub,
             ..Default::default()
         },
-        sock.as_path(),
+        &socket,
     )?;
     child_hub.wait_for_hub_up()?;
+    thread::sleep(Duration::from_millis(10));
     let tc_s = utils::thread_count(child_hub.id())?;
     let fdc_s = utils::open_fd_count(child_hub.id())?;
     println!("tc = {tc_s}, fdc = {fdc_s}");
@@ -44,7 +43,7 @@ fn stress_test() -> Result<()> {
                 node: cfg_node.clone(),
                 ..Default::default()
             },
-            sock.as_path(),
+            &socket,
         )?;
         child_nodes.push(child_node);
     }
@@ -55,7 +54,7 @@ fn stress_test() -> Result<()> {
     )?;
 
     // test list nodes
-    let nodes = utils::list_nodes(&socket_path)?;
+    let nodes = socket.list_nodes()?;
     assert!(
         nodes.len() == NODE_COUNT && nodes.iter().all(|node| node.connected),
         "{NODE_COUNT} nodes should be connected to hub: got {} nodes and {} connected",
@@ -72,7 +71,7 @@ fn stress_test() -> Result<()> {
     // wait for all nodes to disconnect
     let mut ok = false;
     let mut wait_time = 0;
-    let mut nodes = utils::list_nodes(&socket_path)?;
+    let mut nodes = socket.list_nodes()?;
     for _ in 0..DISCONNECT_TIMEOUT.as_millis() / 100 {
         if !nodes.iter().any(|node| node.connected) {
             ok = true;
@@ -80,7 +79,7 @@ fn stress_test() -> Result<()> {
         }
         thread::sleep(Duration::from_millis(100));
         wait_time += 100;
-        nodes = utils::list_nodes(&socket_path)?;
+        nodes = socket.list_nodes()?;
     }
     println!("Node list lookup completed in {wait_time}ms");
     assert!(ok, "all nodes should be disconnected: {nodes:?}");

@@ -9,20 +9,19 @@
 #![allow(dead_code)] // make linters happy
 
 use anyhow::{Result, anyhow};
-use secmon::models::hub as hub_models;
-use secmon_utils::client as client_utils;
 use std::fmt;
 use std::fs;
 use std::io::{self, Write};
-use std::path::{Path, PathBuf};
 use std::process::Command;
 use std::time::Duration;
-use tempfile::{NamedTempFile, TempDir, tempdir};
+use tempfile::NamedTempFile;
 
 use crate::utils::child::DaemonChild;
+use crate::utils::socket::TempSocket;
 
 pub mod child;
 pub mod config;
+pub mod socket;
 pub mod wait;
 
 pub const LAUNCH_TIMEOUT: Duration = Duration::from_millis(1000); // timeout for hub/node launch
@@ -59,7 +58,7 @@ impl fmt::Display for Daemon {
 pub fn spawn_daemon(
     daemon: Daemon,
     config: &secmon::config::Config,
-    sock_path: &Path,
+    unix_socket_path: &TempSocket,
 ) -> Result<DaemonChild> {
     let config_str = toml::to_string(&config)?;
     let mut config_file = NamedTempFile::new()?;
@@ -72,7 +71,7 @@ pub fn spawn_daemon(
         "-c",
         config_file.path().to_str().unwrap(),
         "--unix-socket", // note: this is ignored by node daemon
-        sock_path.to_str().unwrap(),
+        unix_socket_path.get_path().to_str().unwrap(),
     ]);
     let mut child = DaemonChild::spawn(&mut cmd)?;
     child.wait_for(
@@ -92,23 +91,4 @@ pub fn thread_count(pid: u32) -> io::Result<usize> {
 /// Returns open FD count from `/proc/{pid}/fd`.
 pub fn open_fd_count(pid: u32) -> io::Result<usize> {
     Ok(fs::read_dir(format!("/proc/{pid}/fd"))?.count())
-}
-
-/// Creates a tempdir for secmon socket, and returns (tempdir, socket path).
-///
-/// TempDir is necessary because hub daemon creates a lock file for socket in same directory.
-///
-/// Side effect: Calls `set_secmon_sock` internally for convenience.
-///
-/// Note: Drop tempdir to clean up both socket and lock file.
-pub fn make_sock_dir() -> Result<(TempDir, PathBuf)> {
-    let dir = tempdir()?;
-    let sock = dir.path().join("secmon.sock");
-    Ok((dir, sock))
-}
-
-/// Helper function that wraps `utils::client`.
-pub fn list_nodes(socket_path: &String) -> Result<Vec<hub_models::Node>> {
-    client_utils::list_nodes_override(Some(socket_path))
-        .map_err(|e| anyhow::anyhow!("list_nodes: {e}"))
 }

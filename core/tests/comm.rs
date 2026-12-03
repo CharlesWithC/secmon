@@ -16,12 +16,15 @@ mod utils;
 /// 7. Disconnect node and wait up to 3 seconds. This should clear dormant nodes in `list_nodes`.
 #[test]
 fn sanity_check() -> Result<()> {
-    let (_sockdir, sock) = utils::make_sock_dir()?;
-    let socket_path = sock.clone().into_string().unwrap();
+    // generate config
+    let socket = utils::socket::TempSocket::new()?;
+    let (cfg_hub, cfg_nodes) = utils::config::pair(1, false, false, false);
+    let mut config = utils::config::merge(cfg_hub, cfg_nodes.first().cloned().unwrap());
+    let node_hostname = config.node.hostname.clone();
 
     // helper function to assert that one and only one node is in `nodes`, and its status matches `connected`.
     let assert_one_node = |connected: bool| -> Result<()> {
-        let nodes = utils::list_nodes(&socket_path)?;
+        let nodes = socket.list_nodes()?;
         assert!(
             nodes.len() == 1 && nodes.first().unwrap().connected == connected,
             "exactly one node with connected={connected:?} should be in list: {nodes:?}"
@@ -29,26 +32,16 @@ fn sanity_check() -> Result<()> {
         Ok(())
     };
 
-    // generate config
-    let (cfg_hub, cfg_nodes) = utils::config::config_full(1, false, false, false);
-    let cfg_node = cfg_nodes.first().unwrap().clone();
-    let node_hostname = cfg_node.hostname.clone();
-    let mut config = secmon::config::Config {
-        hub: cfg_hub,
-        node: cfg_node,
-        ..Default::default()
-    };
-
     // spawn hub and node
     println!("Spawning hub and node daemons");
-    let mut child_hub = utils::spawn_daemon(utils::Daemon::Hub, &config, sock.as_path())?;
+    let mut child_hub = utils::spawn_daemon(utils::Daemon::Hub, &config, &socket)?;
     child_hub.wait_for_hub_up()?;
-    let mut child_node = utils::spawn_daemon(utils::Daemon::Node, &config, sock.as_path())?;
+    let mut child_node = utils::spawn_daemon(utils::Daemon::Node, &config, &socket)?;
     child_node.wait_for_node_up()?;
 
     // test list nodes
     assert_one_node(true)?;
-    let nodes = utils::list_nodes(&socket_path)?;
+    let nodes = socket.list_nodes()?;
     assert!(
         nodes.first().unwrap().hostname == node_hostname,
         "node should have hostname {node_hostname}: {:?}",
@@ -63,7 +56,7 @@ fn sanity_check() -> Result<()> {
 
     // test node reconnect
     println!("Respawning node");
-    let mut child_node = utils::spawn_daemon(utils::Daemon::Node, &config, sock.as_path())?;
+    let mut child_node = utils::spawn_daemon(utils::Daemon::Node, &config, &socket)?;
     child_node.wait_for_node_up()?;
     assert_one_node(true)?;
 
@@ -76,7 +69,7 @@ fn sanity_check() -> Result<()> {
     println!("Killing hub");
     child_hub.kill()?; // we don't kill node; we let it auto reconnect
     println!("Spawning hub");
-    let mut child_hub = utils::spawn_daemon(utils::Daemon::Hub, &config, sock.as_path())?;
+    let mut child_hub = utils::spawn_daemon(utils::Daemon::Hub, &config, &socket)?;
     child_hub.wait_for_hub_up()?;
     child_node.wait_for_node_up()?;
     assert_one_node(true)?;
@@ -85,9 +78,9 @@ fn sanity_check() -> Result<()> {
     println!("Killing node");
     child_node.kill()?;
     child_hub.wait_for_node_down()?;
-    let mut child_node = utils::spawn_daemon(utils::Daemon::Node, &config, sock.as_path())?;
+    let mut child_node = utils::spawn_daemon(utils::Daemon::Node, &config, &socket)?;
     child_node.wait_for_node_up()?;
-    let nodes = utils::list_nodes(&socket_path)?;
+    let nodes = socket.list_nodes()?;
     assert!(
         nodes.len() == 2,
         "two nodes should be in list on node reconnect: {nodes:?}"
@@ -106,7 +99,7 @@ fn sanity_check() -> Result<()> {
     let mut wait_time = 0;
     let mut nodes = Vec::new();
     for _ in 0..15 {
-        nodes = utils::list_nodes(&socket_path)?;
+        nodes = socket.list_nodes()?;
         if nodes.is_empty() {
             ok = true;
             break;
