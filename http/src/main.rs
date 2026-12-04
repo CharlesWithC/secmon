@@ -1,7 +1,6 @@
 use actix_web::{App, Error, HttpRequest, HttpResponse, HttpServer, rt, web};
 use anyhow::Result;
 use std::env;
-use std::os::unix::net::UnixStream;
 use std::process;
 use std::thread;
 use std::time::Duration;
@@ -10,9 +9,8 @@ use tokio::sync::broadcast::{self, Sender};
 
 use secmon::GENERIC_OPTIONS;
 use secmon::config::get_config;
-use secmon::models::hub::{ClientCommand, ClientResponse};
-use secmon::traits::iosered::IOSerialized;
-use secmon::utils::{get_socket_path, init_from_generic_args, sanitize_generic_args};
+use secmon::utils::{init_from_generic_args, sanitize_generic_args};
+use secmon_utils::client as client_utils;
 
 mod models;
 mod routes;
@@ -30,16 +28,11 @@ Options:
 
 /// Subscribes to hub for node updates, then broadcasts updates.
 fn handle_node_update(upd_s: Sender<BodyNodeUpdate>) -> Result<()> {
-    let mut stream = UnixStream::connect(get_socket_path())?;
-    println!("Connected to hub daemon via unix socket");
-
-    stream.write(&ClientCommand::Subscribe)?;
-
+    let sub_socket = client_utils::ClientSocket::new()?;
+    let rx = sub_socket.subscribe()?;
     loop {
-        let resp = stream.read::<ClientResponse>()?;
-        if let ClientResponse::NodeUpdate { node_serial, data } = resp {
-            let _ = upd_s.send(BodyNodeUpdate { node_serial, data }); // ignore error when nobody listening
-        } // else: should not happen
+        let (node_serial, data) = rx.recv()?;
+        let _ = upd_s.send(BodyNodeUpdate { node_serial, data });
     }
 }
 

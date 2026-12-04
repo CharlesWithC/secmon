@@ -1,12 +1,14 @@
-use anyhow::Result;
-use crossbeam_channel::unbounded;
+use anyhow::{Result, anyhow};
+use crossbeam_channel::{RecvTimeoutError, unbounded};
 use std::os::unix::net::{UnixListener, UnixStream};
 use std::sync::Arc;
 use std::thread;
-use std::time::SystemTime;
+use std::time::{Duration, SystemTime};
 
 use secmon::logging::vprintln;
-use secmon::models::hub::{ClientCommand, ClientResponse, HubStateMutex, Node};
+use secmon::models::hub::{
+    ClientCommand, ClientResponse, HubStateMutex, Node, UNIX_KEEPALIVE_INTERVAL,
+};
 use secmon::models::node::NodeUpdate;
 use secmon::models::packet::{Request, Response};
 use secmon::traits::iosered::IOSerialized;
@@ -75,11 +77,21 @@ fn handle_raw_command(
         //       which drops `resp_s` and closes the channel
 
         loop {
-            let response = resp_r.recv().unwrap_or(Response::NodeDisconnected);
-            let is_streaming = secmon::utils::is_streaming_response(&response);
-            stream.write(&ClientResponse::RawResponse(response))?;
-            if !is_streaming {
-                break;
+            match resp_r.recv_timeout(Duration::from_secs(UNIX_KEEPALIVE_INTERVAL)) {
+                Ok(response) => {
+                    let is_streaming = secmon::utils::is_streaming_response(&response);
+                    stream.write(&ClientResponse::RawResponse(response))?;
+                    if !is_streaming {
+                        break;
+                    }
+                }
+                Err(RecvTimeoutError::Disconnected) => {
+                    stream.write(&ClientResponse::RawResponse(Response::NodeDisconnected))?;
+                    break;
+                }
+                Err(RecvTimeoutError::Timeout) => {
+                    stream.write(&ClientResponse::KeepAlive)?;
+                }
             }
         }
     } else {
@@ -108,12 +120,20 @@ fn thread_main(mut stream: UnixStream, hub_state: HubStateMutex) -> Result<()> {
                 drop(guard);
 
                 loop {
-                    // catastrophic failure if `r.recv()` fails, so we close stream
-                    let (serial, data) = r.recv()?;
-                    stream.write(&ClientResponse::NodeUpdate {
-                        node_serial: serial,
-                        data,
-                    })?;
+                    match r.recv_timeout(Duration::from_secs(UNIX_KEEPALIVE_INTERVAL)) {
+                        Ok((serial, data)) => stream.write(&ClientResponse::NodeUpdate {
+                            node_serial: serial,
+                            data,
+                        })?,
+                        Err(e @ RecvTimeoutError::Disconnected) => {
+                            // catastrophic failure from `remote.rs` if `r.recv()` fails
+                            return Err(anyhow!(e));
+                        }
+                        Err(RecvTimeoutError::Timeout) => {
+                            // check whether client is still connected
+                            stream.write(&ClientResponse::KeepAlive)?;
+                        }
+                    }
                 }
 
                 // no need to try to remove subscriber

@@ -12,7 +12,7 @@ use secmon::crypto::{
     NOISE_HANDSHAKE_MAXLEN, NOISE_HANDSHAKE_MAXTIME, NOISE_MAXLEN, NOISE_PATTERN, NoiseShared,
     NoisyStream,
 };
-use secmon::models::node::{KEEPALIVE_INTERVAL, NodeDataError, NodeState};
+use secmon::models::node::{NodeDataError, NodeState, TCP_KEEPALIVE_INTERVAL};
 use secmon::models::packet::{Request, Response};
 use secmon::traits::iosered::IOSerialized;
 use secmon::traits::tryclone::TryClone;
@@ -178,7 +178,7 @@ pub fn main() -> Result<()> {
                         }
 
                         // handle keep alive
-                        if SystemTime::now() - Duration::from_secs(KEEPALIVE_INTERVAL)
+                        if SystemTime::now() - Duration::from_secs(TCP_KEEPALIVE_INTERVAL)
                             >= last_keepalive
                         {
                             sw_s.send(Response::KeepAlive)?;

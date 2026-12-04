@@ -12,7 +12,7 @@ use secmon::crypto::{
     NoisyStream,
 };
 use secmon::models::hub::{ChannelPacket, CleanupStateMutex, HubStateMutex, Node};
-use secmon::models::node::{KEEPALIVE_INTERVAL, NodeDataError, NodeEvent, NodeUpdate};
+use secmon::models::node::{NodeDataError, NodeEvent, NodeUpdate, TCP_KEEPALIVE_INTERVAL};
 use secmon::models::packet::{Request, Response};
 use secmon::traits::iosered::IOSerialized;
 use secmon::traits::tryclone::TryClone;
@@ -172,8 +172,8 @@ fn thread_main(stream: TcpStream, hub_state: &HubStateMutex) -> Result<()> {
     // set timeout to 3 keepalives
     // i.e. if we miss 3 consecutive keepalives, we kill the connection
     //      this prevents a connection from hanging forever if node dies
-    stream.set_write_timeout(Some(Duration::from_secs(KEEPALIVE_INTERVAL * 3)))?;
-    stream.set_read_timeout(Some(Duration::from_secs(KEEPALIVE_INTERVAL * 3)))?;
+    stream.set_write_timeout(Some(Duration::from_secs(TCP_KEEPALIVE_INTERVAL * 3)))?;
+    stream.set_read_timeout(Some(Duration::from_secs(TCP_KEEPALIVE_INTERVAL * 3)))?;
 
     // wrap stream
     // note: encryption is disabled during handshake as `noise=None`

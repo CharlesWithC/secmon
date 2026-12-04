@@ -8,8 +8,8 @@ use std::time::SystemTime;
 
 use crate::utils::get_vec_len;
 
-/// Time in seconds between `KeepAlive` messages
-pub const KEEPALIVE_INTERVAL: u64 = 60;
+/// Time in seconds between `KeepAlive` messages sent to hub.
+pub const TCP_KEEPALIVE_INTERVAL: u64 = 60;
 
 /// Error info for an attribute of node data
 #[derive(Debug, Serialize, Deserialize, Clone, PartialEq)]

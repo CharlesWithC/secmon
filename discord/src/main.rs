@@ -6,7 +6,6 @@ use std::time::Duration;
 
 use secmon::GENERIC_OPTIONS;
 use secmon::config::get_config;
-use secmon::models::hub::{ClientCommand, ClientResponse};
 use secmon::utils::{init_from_generic_args, sanitize_generic_args};
 use secmon_utils::client as client_utils;
 
@@ -74,32 +73,24 @@ fn main() {
         if let Err(e) = || -> Result<()> {
             let req_socket = client_utils::ClientSocket::new()?;
             let sub_socket = client_utils::ClientSocket::new()?;
-            let rx = sub_socket.request(ClientCommand::Subscribe)?;
+            let rx = sub_socket.subscribe()?;
             loop {
-                let resp = rx.recv()?;
-                match resp {
-                    ClientResponse::NodeUpdate {
-                        node_serial: serial,
-                        data,
-                    } => {
-                        let nodes = req_socket.find_nodes(serial.to_string())?;
-                        match nodes.iter().find(|node| node.serial == serial) {
-                            None => eprintln!("Unable to identify node by serial {serial}"),
-                            Some(node) => {
-                                if let Some(embed) = parser::parse_node_update(node, &data) {
-                                    send_webhook(
-                                        webhook,
-                                        &Webhook {
-                                            content: content.clone(),
-                                            embeds: vec![embed],
-                                        },
-                                    );
-                                }
-                            }
-                        };
+                let (serial, data) = rx.recv()?;
+                let nodes = req_socket.find_nodes(serial.to_string())?;
+                match nodes.iter().find(|node| node.serial == serial) {
+                    None => eprintln!("Unable to identify node by serial {serial}"),
+                    Some(node) => {
+                        if let Some(embed) = parser::parse_node_update(node, &data) {
+                            send_webhook(
+                                webhook,
+                                &Webhook {
+                                    content: content.clone(),
+                                    embeds: vec![embed],
+                                },
+                            );
+                        }
                     }
-                    _ => eprintln!("Hub sent a response that is not NodeUpdate"),
-                }
+                };
             }
         }() {
             let e_str = format!("{e}");

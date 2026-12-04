@@ -12,20 +12,18 @@ use secmon::models::node::NodeDataError;
 use secmon::models::packet::{Request, Response, ResultStatus};
 use secmon::traits::iosered::IOSerialized;
 
-macro_rules! match_strict {
+macro_rules! match_extract {
     ( $response:expr, $pattern:pat, $return:expr ) => {
         match $response {
             $pattern => $return,
             ClientResponse::NodeNotFound => {
-                eprintln!("Error: Node not found (likely pruned after disconnect grace period)");
-                std::process::exit(1);
+                bail!("Error: Node not found (likely pruned after disconnect grace period)");
             }
             ClientResponse::Error(e) => {
-                eprintln!("Error: {}", e);
-                std::process::exit(1);
+                bail!("Error: {}", e);
             }
             _ => {
-                panic!("invalid hub daemon response: {}", $response);
+                bail!("Invalid hub daemon response: {}", $response);
             }
         }
     };
@@ -118,7 +116,7 @@ fn print_node(node: &Node) {
 
 /// Executes command on a specific node and streams result.
 fn exec_command(stream: &mut UnixStream, node: &Node, command: Request) -> Result<()> {
-    let mut wait_timeout = get_config!(client).node_wait_timeout;
+    let wait_timeout = get_config!(client).node_wait_timeout;
     let expire_time = match wait_timeout {
         0 => None,
         _ => Some(SystemTime::now() + Duration::from_secs(wait_timeout)),
@@ -135,28 +133,17 @@ fn exec_command(stream: &mut UnixStream, node: &Node, command: Request) -> Resul
         expire_time,
     })?;
 
-    if wait_timeout != 0 {
-        // set a read timeout if wait_timeout is enabled
-        // hub would ignore command when command is expired
-        // (add a little grace period here to ensure the relative read timeout
-        //  is past the absolute command timeout sent to hub)
-        stream.set_read_timeout(Some(
-            Duration::from_secs(wait_timeout) + Duration::from_millis(100),
-        ))?;
-    }
-
     loop {
         let result = stream.read::<ClientResponse>();
 
+        if matches!(result, Ok(ClientResponse::KeepAlive)) {
+            continue;
+        }
+
         match result {
             Ok(resp) => {
-                if wait_timeout != 0 {
-                    // once first response is received, wait timeout no longer applies
-                    stream.set_read_timeout(None)?;
-                    wait_timeout = 0;
-                }
-
-                let raw_resp = match_strict!(resp, ClientResponse::RawResponse(raw_resp), raw_resp);
+                let raw_resp =
+                    match_extract!(resp, ClientResponse::RawResponse(raw_resp), raw_resp);
                 // use centralized streaming response detection to ensure consistency
                 let is_streaming = secmon::utils::is_streaming_response(&raw_resp);
                 match raw_resp {
@@ -221,6 +208,11 @@ pub fn main(command: String, stream: &mut UnixStream) -> Result<()> {
             stream.write(&ClientCommand::Subscribe)?;
             loop {
                 let resp = stream.read::<ClientResponse>()?;
+
+                if matches!(resp, ClientResponse::KeepAlive) {
+                    continue;
+                }
+
                 println!("{}", resp);
             }
         }
@@ -244,7 +236,7 @@ pub fn main(command: String, stream: &mut UnixStream) -> Result<()> {
             };
 
             let resp = stream.read::<ClientResponse>()?;
-            let mut nodes = match_strict!(resp, ClientResponse::Nodes(nodes), nodes);
+            let mut nodes = match_extract!(resp, ClientResponse::Nodes(nodes), nodes);
             if nodes.is_empty() {
                 if query == &"-" {
                     bail!("No node is connected to hub");

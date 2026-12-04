@@ -11,6 +11,14 @@ use crate::models::node::{NodeUpdate, Sessions, WgPeers};
 use crate::models::packet::{Request, Response};
 use crate::utils::get_vec_len;
 
+/// Time in seconds between `KeepAlive` messages sent to client.
+///
+/// Hub uses `KeepAlive` to probe whether unix socket is still alive,
+/// and client may use it to check whether hub has closed connection.
+///
+/// Note: This is only used in response to `Subscribe` and `RawCommand`.
+pub const UNIX_KEEPALIVE_INTERVAL: u64 = 5;
+
 /// Represents command sent in channel between local command and remote node handler.
 ///
 /// `Sender<Response>` is a one-time channel for node handler to return response to.
@@ -143,6 +151,11 @@ impl fmt::Display for ClientCommand {
 /// Result of processing a client command
 #[derive(Debug, Serialize, Deserialize, Clone)]
 pub enum ClientResponse {
+    /// Message to check if unix socket is still alive.
+    ///
+    /// Only used in response to `Subscribe` and `RawCommand`. Should be ignored by client.
+    KeepAlive,
+
     /// Node state update, including tracked but not stored state
     NodeUpdate { node_serial: u32, data: NodeUpdate },
 
@@ -165,6 +178,7 @@ pub enum ClientResponse {
 impl fmt::Display for ClientResponse {
     fn fmt(&self, f: &mut fmt::Formatter) -> fmt::Result {
         match self {
+            Self::KeepAlive => write!(f, "ClientResponse::KeepAlive"),
             Self::NodeUpdate { node_serial, data } => write!(
                 f,
                 "ClientResponse::NodeUpdate(node_serial={node_serial}, data={data})"
