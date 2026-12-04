@@ -5,4 +5,5 @@ edition = "2024"
 
 [dependencies]
 anyhow = "1.0.105"
+crossbeam-channel = "0.5.17"
 secmon = { path = "../core" }

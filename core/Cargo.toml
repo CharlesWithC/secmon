@@ -30,6 +30,7 @@ cargo-husky = { version = "1", features = ["user-hooks"] }
 portpicker = "0.1.1"
 tempfile = "3.27.0"
 rand = "0.10.4"
+delegate = "0.13.5"
 
 [features]
 fault-injection = []        # for testing purposes

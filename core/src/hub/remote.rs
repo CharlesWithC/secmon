@@ -340,7 +340,7 @@ fn thread_main(stream: TcpStream, hub_state: &HubStateMutex) -> Result<()> {
         s.spawn(move || -> Result<()> {
             loop {
                 let (mut command, resp_sender, expire_time) = cmd_receiver.recv()?;
-                if expire_time != UNIX_EPOCH && SystemTime::now() > expire_time {
+                if expire_time.is_some_and(|t| SystemTime::now() > t) {
                     // ignore command if expired
                     continue;
                 }

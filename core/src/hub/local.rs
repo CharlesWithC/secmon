@@ -47,7 +47,7 @@ fn find_nodes(query: String, hub_state: &HubStateMutex) -> ClientResponse {
 /// handled by client and node. Hub would only act as a data transporter.
 fn handle_raw_command(
     mut stream: &UnixStream,
-    (serial, command, expire_time): (u32, Request, SystemTime),
+    (serial, command, expire_time): (u32, Request, Option<SystemTime>),
     hub_state: &HubStateMutex,
 ) -> Result<()> {
     let guard = hub_state.lock().unwrap();

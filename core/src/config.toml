@@ -56,7 +56,7 @@ group = ""
 resources = ["who", "wg", "auth"]
 
 # time to wait when executing a command, before killing the child process
-command_execute_timeout = 30            # in seconds; use 0 to disable
+command_execute_timeout = 180           # in seconds; use 0 to disable
 
 # noise protocol configuration for node
 [node.noise]

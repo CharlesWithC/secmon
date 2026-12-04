@@ -15,10 +15,10 @@ use crate::utils::get_vec_len;
 ///
 /// `Sender<Response>` is a one-time channel for node handler to return response to.
 ///
-/// `SystemTime` decides past what time should a channel packet be ignored.
+/// `Option<SystemTime>` (if `Some`) decides past what time should a channel packet be ignored.
 ///
 /// This is as if sending a mail with a return envelop attached.
-pub type ChannelPacket = (Request, Sender<Response>, SystemTime);
+pub type ChannelPacket = (Request, Sender<Response>, Option<SystemTime>);
 /// Represents a vector of connected nodes.
 ///
 /// `Sender<ChannelPacket>` is a long-living channel to send local commands to.
@@ -92,7 +92,8 @@ pub enum ClientCommand {
     /// Subscribe to node state updates
     ///
     /// Note: Client may not "unsubscribe" without closing connection.
-    /// A separate connection should be used to send other commands.
+    /// A separate connection should be used for other requests to avoid
+    /// subscription updates from interleving with other responses.
     Subscribe,
 
     /// List all recently connected nodes
@@ -105,7 +106,7 @@ pub enum ClientCommand {
     RawCommand {
         node_serial: u32,
         command: Request,
-        expire_time: SystemTime,
+        expire_time: Option<SystemTime>,
     },
 }
 
@@ -127,9 +128,12 @@ impl fmt::Display for ClientCommand {
                     "ClientCommand::RawCommand(node_serial={}, command={}, expire_time={:?})",
                     node_serial,
                     command,
-                    DateTime::<Utc>::from(*expire_time)
-                        .format("%F %T")
-                        .to_string(),
+                    match expire_time {
+                        Some(expire_time) => DateTime::<Utc>::from(*expire_time)
+                            .format("%F %T")
+                            .to_string(),
+                        None => "none".to_owned(),
+                    },
                 )
             }
         }

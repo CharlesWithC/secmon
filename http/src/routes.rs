@@ -1,19 +1,21 @@
 use actix_web::{HttpRequest, HttpResponse, Responder, get, post, web};
+use std::time::{Duration, SystemTime};
 
-use secmon::models::hub::Node;
-use secmon::models::packet::{Request, Response};
-
-use crate::models::HttpError;
+use secmon::models::packet::Request;
 use secmon_utils::client as client_utils;
 
-macro_rules! parse_result {
-    ( $result:expr, $value:expr ) => {
-        if let Err(e) = $result {
-            return HttpResponse::InternalServerError().json(HttpError {
-                error: format!("{}", e),
-            });
+use crate::models::HttpError;
+
+macro_rules! try_or_bail {
+    ($result:expr) => {
+        match $result {
+            Ok(v) => v,
+            Err(e) => {
+                return HttpResponse::InternalServerError().json(HttpError {
+                    error: e.to_string(),
+                });
+            }
         }
-        $value = $result.unwrap();
     };
 }
 
@@ -25,18 +27,27 @@ macro_rules! bad_request {
     };
 }
 
+/// Helper function that returns whether a client-hub request would result in streamed response.
+fn is_streaming_command(command: &Request) -> bool {
+    // we don't use catch-all to ensure this method is updated when a new response is added
+    match command {
+        Request::Execute { stream: true, .. } => true,
+        Request::Execute { stream: false, .. } | Request::NodeState => false,
+    }
+}
+
 #[get("/list")]
 pub async fn get_list() -> impl Responder {
-    let nodes: Vec<Node>;
-    parse_result!(client_utils::list_nodes(), nodes);
+    let socket = try_or_bail!(client_utils::ClientSocket::new());
+    let nodes = try_or_bail!(socket.list_nodes());
     HttpResponse::Ok().json(nodes)
 }
 
 #[get("/{nodes}")]
 pub async fn get_nodes(path: web::Path<String>) -> impl Responder {
+    let socket = try_or_bail!(client_utils::ClientSocket::new());
     let node_query = path.into_inner();
-    let node: Vec<Node>;
-    parse_result!(client_utils::find_nodes(node_query.clone()), node);
+    let node = try_or_bail!(socket.find_nodes(node_query.clone()));
     HttpResponse::Ok().json(node)
 }
 
@@ -46,15 +57,17 @@ pub async fn post_execute(
     path: web::Path<String>,
     command: web::Json<Request>,
 ) -> impl Responder {
-    if client_utils::is_streaming_command(&command) {
+    if is_streaming_command(&command) {
         bad_request!("Streaming response is not supported.");
     }
 
-    let mut expires_in = 0;
+    let mut expire_time: Option<SystemTime> = None;
     if let Some(expires_in_header) = request.headers().get("Expires-In") {
         match expires_in_header.to_str() {
             Ok(expires_in_str) => match expires_in_str.parse::<u64>() {
-                Ok(expires_in_int) => expires_in = expires_in_int,
+                Ok(expires_in_int) => {
+                    expire_time = Some(SystemTime::now() + Duration::from_secs(expires_in_int));
+                }
                 Err(e) => {
                     bad_request!(format!("Unable to parse Expires-In header: {e}"));
                 }
@@ -65,14 +78,17 @@ pub async fn post_execute(
         }
     }
 
+    let socket = try_or_bail!(client_utils::ClientSocket::new());
     let serial_str = path.into_inner();
     match serial_str.parse::<u32>() {
         Ok(serial) => {
-            let resp: Response;
-            parse_result!(
-                client_utils::raw_command(serial, command.to_owned(), expires_in),
-                resp
-            );
+            let resp = try_or_bail!(socket.request_blocking(
+                secmon::models::hub::ClientCommand::RawCommand {
+                    node_serial: serial,
+                    command: command.to_owned(),
+                    expire_time
+                }
+            ));
             HttpResponse::Ok().json(resp)
         }
         Err(_) => {

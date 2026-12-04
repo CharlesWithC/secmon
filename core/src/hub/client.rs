@@ -3,7 +3,7 @@ use chrono::DateTime;
 use chrono::offset::Local;
 use colored::Colorize;
 use std::os::unix::net::UnixStream;
-use std::time::{Duration, SystemTime, UNIX_EPOCH};
+use std::time::{Duration, SystemTime};
 
 use secmon::config::{CONFIG, get_config};
 use secmon::logging::vprintln;
@@ -116,8 +116,8 @@ fn print_node(node: &Node) {
 fn exec_command(stream: &mut UnixStream, node: &Node, command: Request) -> Result<()> {
     let mut wait_timeout = get_config!(client).node_wait_timeout;
     let expire_time = match wait_timeout {
-        0 => UNIX_EPOCH,
-        _ => SystemTime::now() + Duration::from_secs(wait_timeout),
+        0 => None,
+        _ => Some(SystemTime::now() + Duration::from_secs(wait_timeout)),
     };
 
     println!(

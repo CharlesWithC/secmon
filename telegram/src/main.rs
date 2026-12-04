@@ -1,4 +1,4 @@
-use anyhow::{Result, anyhow};
+use anyhow::Result;
 use chrono_tz::Tz;
 use frankenstein::client_ureq::Bot;
 use frankenstein::input_file::InputFile;
@@ -8,7 +8,6 @@ use frankenstein::updates::UpdateContent;
 use frankenstein::ureq;
 use frankenstein::{ParseMode, TelegramApi};
 use std::env;
-use std::os::unix::net::UnixStream;
 use std::path::PathBuf;
 use std::process;
 use std::thread;
@@ -17,9 +16,7 @@ use std::time::Duration;
 use secmon::GENERIC_OPTIONS;
 use secmon::config::get_config;
 use secmon::models::hub::{ClientCommand, ClientResponse};
-use secmon::models::packet::Request;
-use secmon::traits::iosered::IOSerialized;
-use secmon::utils::{get_socket_path, init_from_generic_args, sanitize_generic_args, sort_nodes};
+use secmon::utils::{init_from_generic_args, sanitize_generic_args, sort_nodes};
 use secmon_utils::client as client_utils;
 
 mod config;
@@ -61,34 +58,32 @@ fn build_bot() -> &'static Bot {
 
 /// Thread to subscribe to hub for node updates, and send update to telegram user.
 fn thread_node_update(send_message: &impl Fn(Option<String>)) -> Result<()> {
-    match UnixStream::connect(get_socket_path()) {
-        Ok(ref mut stream) => {
-            stream.write(&ClientCommand::Subscribe)?;
-
-            loop {
-                let resp = stream.read::<ClientResponse>()?;
-                match resp {
-                    ClientResponse::NodeUpdate {
-                        node_serial: serial,
-                        data,
-                    } => {
-                        let nodes = client_utils::find_nodes(serial.to_string())?;
-                        let node = nodes
-                            .iter()
-                            .find(|node| node.serial == serial)
-                            .ok_or_else(|| anyhow!("Unable to identify node by serial {serial}"))?;
+    let req_socket = client_utils::ClientSocket::new()?;
+    let sub_socket = client_utils::ClientSocket::new()?;
+    let rx = sub_socket.request(ClientCommand::Subscribe)?;
+    loop {
+        let resp = rx.recv()?;
+        match resp {
+            ClientResponse::NodeUpdate {
+                node_serial: serial,
+                data,
+            } => {
+                let nodes = req_socket.find_nodes(serial.to_string())?;
+                match nodes.iter().find(|node| node.serial == serial) {
+                    None => eprintln!("Unable to identify node by serial {serial}"),
+                    Some(node) => {
                         send_message(parser::parse_node_update(node, &data));
                     }
-                    _ => Err(anyhow!("Hub sent a response that is not NodeUpdate"))?, // should not happen
-                }
+                };
             }
+            _ => eprintln!("Hub sent a response that is not NodeUpdate"), // should not happen
         }
-        Err(e) => Err(anyhow!("Unable to connect to hub daemon: {e}")),
     }
 }
 
 /// Handles a message from the telegram user.
 fn handle_message(
+    socket: &client_utils::ClientSocket,
     enable_exec: bool,
     tz: &Tz,
     send_message: &impl Fn(Option<String>),
@@ -99,8 +94,8 @@ fn handle_message(
         // note: label may be empty; that indicates listing nodes
         [query @ ("list" | "-" | _), label @ ..] => {
             let mut nodes = match *query {
-                "list" | "-" => client_utils::list_nodes()?,
-                query => client_utils::find_nodes((*query).to_owned())?,
+                "list" | "-" => socket.list_nodes()?,
+                query => socket.find_nodes((*query).to_owned())?,
             };
             if nodes.is_empty() {
                 if query == &"-" {
@@ -128,13 +123,9 @@ fn handle_message(
                     return Ok(());
                 }
 
-                let command = Request::Execute {
-                    serial: 0,
-                    command_label,
-                    stream: false,
-                };
                 for node in nodes.into_iter().filter(|node| node.connected) {
-                    let result = client_utils::raw_command(node.serial, command.clone(), 0)?;
+                    let result =
+                        socket.execute_blocking(node.serial, command_label.clone(), None)?;
 
                     // note: `_tempdir` is dropped automatically when it's out of scope
                     let (content, _tempdir, file) = parser::parse_result(&node, &result)?;
@@ -249,6 +240,15 @@ fn main() {
                     );
                     thread::sleep(Duration::from_secs(5));
                 } else {
+                    // connect to socket only when necessary
+                    let Ok(socket) = client_utils::ClientSocket::new().map_err(|e| {
+                        eprintln!("Unable to connect to hub daemon: {e}");
+                    }) else {
+                        // note: we do not update `offset`, so we would still get the old updates
+                        thread::sleep(Duration::from_secs(5));
+                        continue;
+                    };
+
                     for update in resp.result {
                         offset = update.update_id;
                         match update.content {
@@ -264,6 +264,7 @@ fn main() {
 
                                 if let Some(message) = message.text
                                     && let Err(e) = handle_message(
+                                        &socket,
                                         features.iter().any(|s| matches!(s, TelegramFeature::Exec)),
                                         tz,
                                         &send_message,

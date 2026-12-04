@@ -139,7 +139,7 @@ fn command_allowlist() -> Result<()> {
 
     // test `ALLOWED_COMMAND_LABEL` command (in allowlist)
     println!("Executing command {ALLOWED_COMMAND_LABEL:?} (in allowlist)");
-    let resp = socket.execute(serial, ALLOWED_COMMAND_LABEL.to_owned(), 0, false)?;
+    let resp = socket.execute_blocking(serial, ALLOWED_COMMAND_LABEL.to_owned(), None)?;
     println!("Got {resp:?}");
     if let packet_models::Response::Result { status, output, .. } = resp {
         assert!(
@@ -152,7 +152,7 @@ fn command_allowlist() -> Result<()> {
 
     // test `RANDOM_COMMAND_LABEL` command (not in allowlist)
     println!("Executing command {RANDOM_COMMAND_LABEL:?} (not in allowlist)");
-    let resp = socket.execute(serial, RANDOM_COMMAND_LABEL.to_owned(), 0, false)?;
+    let resp = socket.execute_blocking(serial, RANDOM_COMMAND_LABEL.to_owned(), None)?;
     println!("Got {resp:?}");
     if let packet_models::Response::Result { status, output, .. } = resp {
         assert!(
