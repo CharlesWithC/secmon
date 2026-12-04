@@ -24,7 +24,7 @@ users = "0.11.0"
 wait-timeout = "0.2.1"
 
 [dev-dependencies]
-secmon = { path = ".", features = ["fault-injection", "config-serialization"] }
+secmon = { path = ".", features = ["fault-injection", "config-serialization", "frequent-keepalive"] }
 secmon-utils = { path = "../utils" }
 cargo-husky = { version = "1", features = ["user-hooks"] }
 portpicker = "0.1.1"
@@ -36,6 +36,8 @@ delegate = "0.13.5"
 fault-injection = []        # for testing purposes
 config-serialization = []   # for testing and debug purposes
 # note: re-serialized config may not be same as original, say defaults/ordering
+frequent-keepalive = []     # for testing and debug purposes
+# note: reduces keepalive interval for client and node
 
 [lib]
 test = false            # disable non-existent unit tests

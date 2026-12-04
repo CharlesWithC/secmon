@@ -17,7 +17,12 @@ use crate::utils::get_vec_len;
 /// and client may use it to check whether hub has closed connection.
 ///
 /// Note: This is only used in response to `Subscribe` and `RawCommand`.
-pub const UNIX_KEEPALIVE_INTERVAL: Duration = Duration::from_secs(5);
+pub const UNIX_KEEPALIVE_INTERVAL: Duration =
+    Duration::from_secs(if cfg!(feature = "frequent-keepalive") {
+        1
+    } else {
+        5
+    });
 
 /// Represents command sent in channel between local command and remote node handler.
 ///
