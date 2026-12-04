@@ -4,7 +4,7 @@ use secmon::models::node::NodeUpdate;
 use std::os::unix::net::UnixStream;
 use std::sync::{Arc, Mutex};
 use std::thread;
-use std::time::{Duration, SystemTime};
+use std::time::SystemTime;
 
 use secmon::models::hub::{ClientCommand, ClientResponse, Node, UNIX_KEEPALIVE_INTERVAL};
 use secmon::models::packet::{Request, Response};
@@ -89,7 +89,8 @@ impl ClientSocket {
         thread::spawn(move || -> Result<()> {
             let mut stream = mutex.lock().unwrap();
 
-            stream.set_read_timeout(Some(Duration::from_secs(UNIX_KEEPALIVE_INTERVAL * 3)))?;
+            stream.set_write_timeout(Some(UNIX_KEEPALIVE_INTERVAL * 3))?;
+            stream.set_read_timeout(Some(UNIX_KEEPALIVE_INTERVAL * 3))?;
 
             stream.write(&command)?;
 

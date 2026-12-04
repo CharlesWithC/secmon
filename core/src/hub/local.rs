@@ -3,7 +3,7 @@ use crossbeam_channel::{RecvTimeoutError, unbounded};
 use std::os::unix::net::{UnixListener, UnixStream};
 use std::sync::Arc;
 use std::thread;
-use std::time::{Duration, SystemTime};
+use std::time::SystemTime;
 
 use secmon::logging::vprintln;
 use secmon::models::hub::{
@@ -77,7 +77,7 @@ fn handle_raw_command(
         //       which drops `resp_s` and closes the channel
 
         loop {
-            match resp_r.recv_timeout(Duration::from_secs(UNIX_KEEPALIVE_INTERVAL)) {
+            match resp_r.recv_timeout(UNIX_KEEPALIVE_INTERVAL) {
                 Ok(response) => {
                     let is_streaming = secmon::utils::is_streaming_response(&response);
                     stream.write(&ClientResponse::RawResponse(response))?;
@@ -120,7 +120,7 @@ fn thread_main(mut stream: UnixStream, hub_state: HubStateMutex) -> Result<()> {
                 drop(guard);
 
                 loop {
-                    match r.recv_timeout(Duration::from_secs(UNIX_KEEPALIVE_INTERVAL)) {
+                    match r.recv_timeout(UNIX_KEEPALIVE_INTERVAL) {
                         Ok((serial, data)) => stream.write(&ClientResponse::NodeUpdate {
                             node_serial: serial,
                             data,

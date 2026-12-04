@@ -5,19 +5,19 @@ use serde::{Deserialize, Serialize};
 use std::fmt;
 use std::net::SocketAddr;
 use std::sync::{Arc, Condvar, Mutex};
-use std::time::{Instant, SystemTime};
+use std::time::{Duration, Instant, SystemTime};
 
 use crate::models::node::{NodeUpdate, Sessions, WgPeers};
 use crate::models::packet::{Request, Response};
 use crate::utils::get_vec_len;
 
-/// Time in seconds between `KeepAlive` messages sent to client.
+/// Time between `KeepAlive` messages sent to client.
 ///
 /// Hub uses `KeepAlive` to probe whether unix socket is still alive,
 /// and client may use it to check whether hub has closed connection.
 ///
 /// Note: This is only used in response to `Subscribe` and `RawCommand`.
-pub const UNIX_KEEPALIVE_INTERVAL: u64 = 5;
+pub const UNIX_KEEPALIVE_INTERVAL: Duration = Duration::from_secs(5);
 
 /// Represents command sent in channel between local command and remote node handler.
 ///

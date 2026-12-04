@@ -178,9 +178,7 @@ pub fn main() -> Result<()> {
                         }
 
                         // handle keep alive
-                        if SystemTime::now() - Duration::from_secs(TCP_KEEPALIVE_INTERVAL)
-                            >= last_keepalive
-                        {
+                        if SystemTime::now() - TCP_KEEPALIVE_INTERVAL >= last_keepalive {
                             sw_s.send(Response::KeepAlive)?;
                             last_keepalive = SystemTime::now();
                         }

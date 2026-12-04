@@ -4,12 +4,12 @@ use chrono::offset::Utc;
 use serde::{Deserialize, Serialize};
 use std::fmt;
 use std::sync::{Arc, Mutex};
-use std::time::SystemTime;
+use std::time::{Duration, SystemTime};
 
 use crate::utils::get_vec_len;
 
-/// Time in seconds between `KeepAlive` messages sent to hub.
-pub const TCP_KEEPALIVE_INTERVAL: u64 = 60;
+/// Time between `KeepAlive` messages sent to hub.
+pub const TCP_KEEPALIVE_INTERVAL: Duration = Duration::from_secs(60);
 
 /// Error info for an attribute of node data
 #[derive(Debug, Serialize, Deserialize, Clone, PartialEq)]
