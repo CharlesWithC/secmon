@@ -275,7 +275,7 @@ impl Default for NodeNoise {
 #[cfg_attr(feature = "config-serialization", derive(Serialize))]
 #[serde(default, deny_unknown_fields)]
 pub struct ClientConfig {
-    /// Time (in seconds) to wait when node is executing a command, before aborting execution. Use 0 to disable.
+    /// Time (in seconds) to wait for node to accept command, before aborting execution. Use 0 to disable.
     pub node_wait_timeout: u64,
 
     /// Key to order nodes, choose from: serial, address, hostname.

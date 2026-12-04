@@ -77,7 +77,7 @@ reboot = "shutdown -r"
 
 # ============================================================
 [client]
-# time to wait when node is executing a command, before aborting execution
+# time to wait for node to accept command, before aborting execution
 node_wait_timeout = 30                  # in seconds; use 0 to disable
 
 # 'node_order_key', 'node_order_override', 'group_order_override' are used to

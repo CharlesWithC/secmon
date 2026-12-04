@@ -250,6 +250,12 @@ pub fn parse_result(
 
             Ok((ret, tempdir, path))
         }
+        Response::NodeDisconnected => {
+            let mut ret = format!("<b>{}</b> (<code>{}</code>)\n", node.hostname, node.address);
+            ret += "❌ Failure: Node disconnected";
+
+            Ok((ret, None, None))
+        }
         _ => Ok((
             format!("⚠️ Received unparsable result: {response}"),
             None,

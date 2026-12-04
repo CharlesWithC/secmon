@@ -55,7 +55,7 @@ fn handle_raw_command(
 
     if let Some((_, sender)) = nodes.iter().find(|(node, _)| node.serial == serial) {
         if sender.is_none() {
-            stream.write(&ClientResponse::Error("Node has disconnected".to_owned()))?;
+            stream.write(&ClientResponse::RawResponse(Response::NodeDisconnected))?;
             return Ok(());
         }
 
@@ -75,7 +75,7 @@ fn handle_raw_command(
         //       which drops `resp_s` and closes the channel
 
         loop {
-            let response = resp_r.recv()?;
+            let response = resp_r.recv().unwrap_or(Response::NodeDisconnected);
             let is_streaming = secmon::utils::is_streaming_response(&response);
             stream.write(&ClientResponse::RawResponse(response))?;
             if !is_streaming {
@@ -84,9 +84,7 @@ fn handle_raw_command(
         }
     } else {
         drop(guard);
-        stream.write(&ClientResponse::Error(format!(
-            "SERIAL={serial} is not a recognized node"
-        )))?;
+        stream.write(&ClientResponse::NodeNotFound)?;
     }
 
     Ok(())
@@ -110,6 +108,7 @@ fn thread_main(mut stream: UnixStream, hub_state: HubStateMutex) -> Result<()> {
                 drop(guard);
 
                 loop {
+                    // catastrophic failure if `r.recv()` fails, so we close stream
                     let (serial, data) = r.recv()?;
                     stream.write(&ClientResponse::NodeUpdate {
                         node_serial: serial,

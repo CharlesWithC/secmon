@@ -167,6 +167,16 @@ fn command_allowlist() -> Result<()> {
     Ok(())
 }
 
+// Test to ensure client socket does not close even if node disconnects when executing a command.
+//
+// Hub should send client a ClientResponse::NodeDisconnected to indicate the error.
+// #[test]
+// fn node_disconnect_during_command() {}
+
+// Test to ensure node command execution continues even if client socket disconnects from hub.
+// #[test]
+// fn client_disconnect_during_command() {}
+
 // Test to ensure serialized commands can be executed in parallel.
 //
 // Note: All serialized (command, response) pairs are tested with exhaustive match.
@@ -175,15 +185,11 @@ fn command_allowlist() -> Result<()> {
 
 // Test to ensure non-serialized commands run once at a time, without blocking serialized commands.
 //
+// Also, if non-serialized command expires before it is sent to node, it shall be dropped.
+//
 // Note: All non-serialized (command, response) pairs are tested with exhaustive match.
 // #[test]
 // fn non_serialized_commands() {}
-
-// Test to ensure hub cleans up connection (e.g. pending non-serialized commands) when node disconnects.
-//
-// We check whether connections to client are closed, if yes, then we consider it passed.
-// #[test]
-// fn node_disconnects() {}
 
 // Test to ensure hub disconnects node when `KeepAlive` times out.
 // #[test]

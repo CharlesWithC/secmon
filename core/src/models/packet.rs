@@ -90,6 +90,16 @@ pub enum Response {
         status: ResultStatus,
         line: String,
     },
+
+    /// Command has expired before it is sent to node.
+    ///
+    /// Note: This response is produced by hub.
+    CommandExpired,
+
+    /// Node disconnected when command is being executed.
+    ///
+    /// Note: This response is produced by hub.
+    NodeDisconnected,
 }
 
 /// Status of a streamed result
@@ -147,6 +157,12 @@ impl fmt::Display for Response {
                     f,
                     "Response::ResultStream(serial={serial}, status={status:?}, line={line:?})",
                 )
+            }
+            Self::CommandExpired => {
+                write!(f, "Response::CommandExpired")
+            }
+            Self::NodeDisconnected => {
+                write!(f, "Response::NodeDisconnected")
             }
         }
     }

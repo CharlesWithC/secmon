@@ -155,6 +155,9 @@ pub enum ClientResponse {
     /// Raw response directly relayed from node
     RawResponse(Response),
 
+    /// Node not found
+    NodeNotFound,
+
     /// Generic error
     Error(String),
 }
@@ -172,6 +175,9 @@ impl fmt::Display for ClientResponse {
             Self::Node(node) => write!(f, "ClientResponse::{node}"),
             Self::RawResponse(response) => {
                 write!(f, "ClientResponse::RawResponse(response={response})")
+            }
+            Self::NodeNotFound => {
+                write!(f, "ClientResponse::NodeNotFound")
             }
             Self::Error(error) => {
                 write!(f, "ClientResponse::Error(error={error:?})")

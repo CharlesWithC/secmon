@@ -329,7 +329,7 @@ fn thread_main(stream: TcpStream, hub_state: &HubStateMutex) -> Result<()> {
         let pending_resp_no_serial: PendingRespNoSerial =
             Arc::new((Mutex::new(None), Condvar::new()));
         // channel for pending non-serialized commands (aka. pnsc)
-        let (pnsc_s, pnsc_r) = unbounded::<(Request, Sender<Response>)>();
+        let (pnsc_s, pnsc_r) = unbounded::<(Request, Sender<Response>, Option<SystemTime>)>();
 
         // thread that handles local commands, and forwards serialized commands
         // non-serialized commands are sent to a separate thread for queuing
@@ -340,15 +340,16 @@ fn thread_main(stream: TcpStream, hub_state: &HubStateMutex) -> Result<()> {
         s.spawn(move || -> Result<()> {
             loop {
                 let (mut command, resp_sender, expire_time) = cmd_receiver.recv()?;
-                if expire_time.is_some_and(|t| SystemTime::now() > t) {
-                    // ignore command if expired
-                    continue;
-                }
                 match &mut command {
                     // note: below arm MUST match ALL types of commands with serial
                     // if a serialized command goes to second arm, then we cannot match
                     // its response, since node will tag response with serial set by client
                     Request::Execute { serial, .. } => {
+                        if expire_time.is_some_and(|t| SystemTime::now() > t) {
+                            let _ = resp_sender.send(Response::CommandExpired);
+                            continue;
+                        }
+
                         // we queue commands with `serial` and handle response in separate thread
                         // this allows multiplexing parallel commands in one tcp stream
                         // note: we replace serial with local counter, and ignore client-supplied serial
@@ -363,7 +364,8 @@ fn thread_main(stream: TcpStream, hub_state: &HubStateMutex) -> Result<()> {
                         // send data to dedicated thread for processing
                         // so that these commands don't block serialized commands
                         // note: we use an unbounded channel, so we don't need a separate queue
-                        pnsc_s.send((command, resp_sender))?;
+                        // note: command expiry is checked when it is taken out of queue
+                        pnsc_s.send((command, resp_sender, expire_time))?;
                     }
                 }
             }
@@ -382,7 +384,7 @@ fn thread_main(stream: TcpStream, hub_state: &HubStateMutex) -> Result<()> {
             loop {
                 // we allow up to one command with no serial
                 // we can identify its response with "existence of serial"
-                let (command, resp_sender) = pnsc_r_t.recv()?; // data sent from local command handling thread
+                let (command, resp_sender, expire_time) = pnsc_r_t.recv()?; // data sent from local command handling thread
                 let (lock, cvar) = &*prns;
                 let mut cur_resp_sender = lock.lock().unwrap();
                 // wait until response for last non-serialized command is finished
@@ -390,6 +392,11 @@ fn thread_main(stream: TcpStream, hub_state: &HubStateMutex) -> Result<()> {
                     // double check `pending_cmd` as `cvar.wait` is "susceptible to spurious wakeups"
                     cur_resp_sender = cvar.wait(cur_resp_sender).unwrap();
                 }
+                if expire_time.is_some_and(|t| SystemTime::now() > t) {
+                    let _ = resp_sender.send(Response::CommandExpired);
+                    continue;
+                }
+                // relay command if not expired
                 *cur_resp_sender = Some(resp_sender);
                 sw_t.lock().unwrap().write(&command)?;
             }

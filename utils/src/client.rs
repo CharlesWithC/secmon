@@ -16,6 +16,10 @@ macro_rules! __match_response {
     ( $action:expr, $response:expr, $pattern:pat, $return:expr ) => {
         match $response {
             $pattern => Ok($return),
+            secmon::models::hub::ClientResponse::NodeNotFound => Err(anyhow::anyhow!(
+                "Unable to {}: Node not found (likely pruned after disconnect grace period)",
+                $action
+            )),
             secmon::models::hub::ClientResponse::Error(e) => {
                 Err(anyhow::anyhow!("Unable to {}: {}", $action, e))
             }

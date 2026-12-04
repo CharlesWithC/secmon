@@ -16,6 +16,10 @@ macro_rules! match_strict {
     ( $response:expr, $pattern:pat, $return:expr ) => {
         match $response {
             $pattern => $return,
+            ClientResponse::NodeNotFound => {
+                eprintln!("Error: Node not found (likely pruned after disconnect grace period)");
+                std::process::exit(1);
+            }
             ClientResponse::Error(e) => {
                 eprintln!("Error: {}", e);
                 std::process::exit(1);
@@ -182,6 +186,12 @@ fn exec_command(stream: &mut UnixStream, node: &Node, command: Request) -> Resul
                     } => {
                         println!("{output}");
                         println!("{}: {}", "Done".bold(), "Generic Failure".red().bold());
+                    }
+                    Response::CommandExpired => {
+                        println!("{}: {}", "Done".bold(), "Timeout (Wait)".red().bold());
+                    }
+                    Response::NodeDisconnected => {
+                        println!("{}: {}", "Done".bold(), "Node disconnected".red().bold());
                     }
                     _ => {
                         // return immediately on invalid response

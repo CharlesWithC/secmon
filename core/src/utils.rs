@@ -117,7 +117,9 @@ pub fn is_streaming_response(response: &Response) -> bool {
         | Response::Connect { .. }
         | Response::NodeState(_)
         | Response::NodeUpdate(_)
-        | Response::Result { .. } => false,
+        | Response::Result { .. }
+        | Response::CommandExpired
+        | Response::NodeDisconnected => false,
     }
 }
 
