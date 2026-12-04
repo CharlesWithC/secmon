@@ -1,4 +1,4 @@
-use anyhow::{Result, anyhow};
+use anyhow::{Result, anyhow, bail};
 use crossbeam_channel::{Receiver, unbounded};
 use secmon::models::node::NodeUpdate;
 use std::os::unix::net::UnixStream;
@@ -35,38 +35,46 @@ macro_rules! __match_response {
 pub use __match_response as match_response;
 
 /// Client socket to hub daemon, with built-in mutex to avoid data races.
-///
-/// First mutex holds socket stream. Second mutex holds flag (default `false`) on
-/// whether to wait for socket mutex lock on drop, i.e. wait until socket is closed on drop.
-pub struct ClientSocket(Arc<Mutex<UnixStream>>, Arc<Mutex<bool>>);
+pub struct ClientSocket {
+    /// Socket stream. This can be cloned for background requests.
+    stream: Option<UnixStream>,
+    /// Whether stream is locked for read/write.
+    lock: Arc<Mutex<bool>>,
+    /// Whether socket is pending shutdown (after `.close()` is called).
+    shutdown: Arc<Mutex<bool>>,
+}
 
 impl ClientSocket {
     /// Creates a new socket connection to hub daemon with default socket path.
     pub fn new() -> Result<Self> {
-        let stream = UnixStream::connect(get_socket_path())?;
-        Ok(ClientSocket(
-            Arc::new(Mutex::new(stream)),
-            Arc::new(Mutex::new(false)),
-        ))
+        Self::from_path(get_socket_path())
     }
 
     /// Creates a new socket connection to hub daemon with custom socket path.
     pub fn from_path(socket_path: String) -> Result<Self> {
         let stream = UnixStream::connect(socket_path)?;
-        Ok(ClientSocket(
-            Arc::new(Mutex::new(stream)),
-            Arc::new(Mutex::new(false)),
-        ))
+        stream.set_write_timeout(Some(UNIX_KEEPALIVE_INTERVAL * 3))?;
+        stream.set_read_timeout(Some(UNIX_KEEPALIVE_INTERVAL * 3))?;
+        Ok(ClientSocket {
+            stream: Some(stream),
+            lock: Arc::new(Mutex::new(false)),
+            shutdown: Arc::new(Mutex::new(false)),
+        })
     }
 
-    /// Get flag value for whether to wait for mutex lock on drop.
-    pub fn get_drop_wait(&self) -> bool {
-        *self.1.lock().unwrap()
+    /// Mark socket as closed, blocking new requests.
+    ///
+    /// Existing request (if any) closes within `UNIX_KEEPALIVE_TIMEOUT`.
+    ///
+    /// Call `.wait()` to wait for shutdown to complete.
+    pub fn shutdown(&mut self) {
+        *self.shutdown.lock().unwrap() = true;
+        self.stream = None; // drop root stream
     }
 
-    /// Set flag value for whether to wait for mutex lock on drop.
-    pub fn set_drop_wait(&self, flag: bool) {
-        *self.1.lock().unwrap() = flag;
+    /// Wait for last request to complete.
+    pub fn wait(&self) {
+        drop(self.lock.lock().unwrap());
     }
 
     /// Sends `command` to hub in thread w/o blocking. Response streaming is supported.
@@ -85,34 +93,45 @@ impl ClientSocket {
     pub fn request(&self, command: ClientCommand) -> Result<Receiver<ClientResponse>> {
         let (tx, rx) = unbounded::<ClientResponse>();
 
-        let mutex = self.0.clone();
+        if *self.shutdown.lock().unwrap() {
+            bail!("Request rejected: Socket pending shutdown");
+        }
+
+        *self.lock.lock().unwrap() = true;
+
+        let lock_t = self.lock.clone();
+        let shutdown_t = self.shutdown.clone();
+        let mut stream = self
+            .stream
+            .as_ref()
+            .ok_or_else(|| anyhow!("Request rejected: Socket is closed"))?
+            .try_clone()?;
         thread::spawn(move || -> Result<()> {
-            let mut stream = mutex.lock().unwrap();
-
-            stream.set_write_timeout(Some(UNIX_KEEPALIVE_INTERVAL * 3))?;
-            stream.set_read_timeout(Some(UNIX_KEEPALIVE_INTERVAL * 3))?;
-
             stream.write(&command)?;
 
-            loop {
-                let resp = stream.read::<ClientResponse>()?;
+            let unlock = || *lock_t.lock().unwrap() = false;
 
-                let is_node_update = matches!(resp, ClientResponse::NodeUpdate { .. });
-                let is_keep_alive = matches!(resp, ClientResponse::KeepAlive);
+            loop {
+                // note: we will receive a message at least every UNIX_KEEPALIVE_INTERVAL
+                let resp = stream.read::<ClientResponse>().inspect_err(|_| unlock())?;
+
+                if *shutdown_t.lock().unwrap() {
+                    unlock();
+                    bail!("Request aborted: Socket pending shutdown");
+                }
+
                 let is_streaming = match resp {
                     ClientResponse::RawResponse(ref resp) => is_streaming_response(resp),
                     ClientResponse::NodeUpdate { .. } => true,
+                    ClientResponse::KeepAlive => true,
                     _ => false,
                 };
 
                 // ignore channel error so we don't release socket mid-execution
-                // unless it's for subscription (where client unsubscribes by closing connection)
-                let r = tx.send(resp);
-                if is_node_update && let Err(e) = r {
-                    return Err(anyhow!(e));
-                }
+                let _ = tx.send(resp);
 
-                if !is_streaming && !is_keep_alive {
+                if !is_streaming {
+                    unlock();
                     return Ok(());
                 };
             }
@@ -244,15 +263,6 @@ impl ClientSocket {
             )?;
 
             return Ok(response);
-        }
-    }
-}
-
-impl Drop for ClientSocket {
-    fn drop(&mut self) {
-        if self.get_drop_wait() {
-            let stream = self.0.lock().unwrap();
-            drop(stream);
         }
     }
 }

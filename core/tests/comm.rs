@@ -1,6 +1,16 @@
-use anyhow::Result;
+use anyhow::{Result, anyhow};
+use secmon::models::hub as hub_models;
 use secmon::models::packet as packet_models;
-use std::{thread, time::Duration};
+use secmon::models::packet::Request::NodeState;
+use secmon_utils::client as client_utils;
+use std::fs;
+use std::io::Write;
+use std::thread;
+use std::time::Duration;
+use tempfile::NamedTempFile;
+
+use crate::utils::CONNECT_TIMEOUT;
+use crate::utils::EXEC_TIMEOUT;
 
 mod utils;
 
@@ -10,11 +20,12 @@ mod utils;
 ///
 /// 1. Test basic hub-node connection (noise disabled).
 /// 2. Test basic hub-client connection to list nodes.
-/// 3. Disconnect node and test hub's `connected=false`.
-/// 4. Reconnect node and test node is replaced rather than duplicate.
-/// 5. Restart hub with `disconnect_grace_period=1`,`assume_hostname_unique=false`. Node should reconnect.
-/// 6. Disconnect and reconnect node. This should lead to duplicate nodes in `list_nodes`.
-/// 7. Disconnect node and wait up to 3 seconds. This should clear dormant nodes in `list_nodes`.
+/// 3. Test whether sending request to non-existent node returns `NodeNotFound` error.
+/// 4. Disconnect node and test hub's `connected=false`.
+/// 5. Reconnect node and test node is replaced rather than duplicate.
+/// 6. Restart hub with `disconnect_grace_period=1`,`assume_hostname_unique=false`. Node should reconnect.
+/// 7. Disconnect and reconnect node. This should lead to duplicate nodes in `list_nodes`.
+/// 8. Disconnect node and wait up to 3 seconds. This should clear dormant nodes in `list_nodes`.
 #[test]
 fn sanity_check() -> Result<()> {
     // generate config
@@ -44,6 +55,19 @@ fn sanity_check() -> Result<()> {
         nodes.first().unwrap().hostname == node_hostname,
         "node should have hostname {node_hostname}: {:?}",
         nodes.first()
+    );
+
+    // test request to non-existent node
+    println!("Requesting NodeState from non-existent node");
+    let resp = socket.request_blocking(hub_models::ClientCommand::RawCommand {
+        node_serial: nodes.first().unwrap().serial + 1,
+        command: NodeState,
+        expire_time: None,
+    })?;
+    println!("Got {resp:?}");
+    assert!(
+        matches!(resp, hub_models::ClientResponse::NodeNotFound),
+        "hub should return NodeNotFound error",
     );
 
     // test node disconnect
@@ -93,27 +117,24 @@ fn sanity_check() -> Result<()> {
     println!("Killing node");
     child_node.kill()?;
     child_hub.wait_for_node_down()?;
-    let mut ok = false;
-    let mut wait_time = 0;
-    let mut nodes = Vec::new();
-    for _ in 0..15 {
-        nodes = socket.list_nodes()?;
-        if nodes.is_empty() {
-            ok = true;
-            break;
-        }
-        thread::sleep(Duration::from_millis(100));
-        wait_time += 100;
-    }
-    println!("Node list lookup completed in {wait_time}ms");
+
+    let (ok, wait_time, nodes) = utils::wait::wait_cond(
+        socket.list_nodes()?,
+        |nodes| nodes.is_empty(),
+        |nodes| {
+            *nodes = socket.list_nodes()?;
+            Ok(())
+        },
+        Duration::from_millis(1500),
+        Duration::from_millis(100),
+    )?;
+    println!("Node list lookup completed in {}ms", wait_time.as_millis());
     assert!(ok, "no node should be in list: {nodes:?}");
 
     Ok(())
 }
 
-/// Test node command allowlist.
-///
-/// Checks if node accepts whitelisted commands, and rejects non-whitelisted commands.
+/// Test if node accepts whitelisted commands, and rejects non-whitelisted commands.
 #[test]
 fn command_allowlist() -> Result<()> {
     const ALLOWED_COMMAND_LABEL: &str = "test";
@@ -167,15 +188,110 @@ fn command_allowlist() -> Result<()> {
     Ok(())
 }
 
-// Test to ensure client socket does not close even if node disconnects when executing a command.
-//
-// Hub should send client a ClientResponse::NodeDisconnected to indicate the error.
-// #[test]
-// fn node_disconnect_during_command() {}
+/// Test whether hub handles client and node disconnect properly.
+///
+/// 1. If client disconnects during command execution, node should continue command execution until finished.
+/// 2. If node disconnects during command execution, client should receive `NodeDisconnected`, and unix socket should not be closed.
+#[test]
+fn disconnect_handling() -> Result<()> {
+    // create bash script that counts 1-10 in 0.1 second and echoes flag to a flag file
+    const COMMAND_LABEL: &str = "script";
+    const FLAG_CONTENT: &str = "ok";
+    let flag_file = NamedTempFile::new()?;
+    let mut script_file = NamedTempFile::new()?;
+    write!(
+        script_file,
+        "for i in {{1..10}}; do echo $i; sleep 0.01; done; echo -n {FLAG_CONTENT} > {}",
+        flag_file.path().to_str().unwrap()
+    )
+    .unwrap();
 
-// Test to ensure node command execution continues even if client socket disconnects from hub.
-// #[test]
-// fn client_disconnect_during_command() {}
+    // generate config
+    let socket = utils::socket::TempSocket::new()?;
+    let (cfg_hub, cfg_nodes) = utils::config::pair(1, false, false, false);
+    let mut config = utils::config::merge(cfg_hub, cfg_nodes.first().cloned().unwrap());
+    config.node.command_allowlist.insert(
+        COMMAND_LABEL.to_owned(),
+        format!("bash {}", script_file.path().to_str().unwrap()),
+    );
+
+    // spawn hub and node
+    println!("Spawning hub and node daemons");
+    let (mut child_hub, mut child_node) = utils::spawn_pair(&config, &socket)?;
+    let nodes = socket.list_nodes()?;
+    let node_serial = nodes.first().unwrap().serial;
+
+    // test client disconnect during command execution
+    println!("Requesting command execution for {COMMAND_LABEL:?}");
+    let mut s =
+        client_utils::ClientSocket::from_path(socket.get_path().to_str().unwrap().to_owned())?;
+    let rx = s.execute(node_serial, COMMAND_LABEL.to_owned(), None)?;
+    let resp = rx.recv_timeout(EXEC_TIMEOUT)?;
+    if let packet_models::Response::ResultStream { status, .. } = resp {
+        assert!(
+            status == packet_models::ResultStatus::Pending,
+            "should receive pending response from node, got: {resp:?}"
+        );
+    } else {
+        panic!("received invalid response: {resp:?}");
+    }
+
+    println!("Closing client socket");
+    s.shutdown();
+    s.wait(); // since node is sending lots of results back, `wait` should be fast
+    child_hub.wait_for_client_disconnect()?;
+    child_hub.wait_for(
+        "Response::ResultStream",
+        Duration::from_millis(20),
+        anyhow!(
+            "hub did not receive new node result line within time limit; client socket was closed too late"
+        ),
+    )?;
+    let (ok, wait_time, text) = utils::wait::wait_cond(
+        String::from(""),
+        |text| text == FLAG_CONTENT,
+        |text| {
+            *text = fs::read_to_string(flag_file.path().to_str().unwrap())?;
+            Ok(())
+        },
+        Duration::from_millis(150),
+        Duration::from_millis(10),
+    )?;
+    println!("Flag file lookup completed in {}ms", wait_time.as_millis());
+    assert!(
+        ok,
+        "flag file should contain content {FLAG_CONTENT:?}, got: {text:?}"
+    );
+
+    // test node disconnect during command execution
+    println!("Requesting command execution for {COMMAND_LABEL:?}");
+    let rx = socket.execute(node_serial, COMMAND_LABEL.to_owned(), None)?;
+    let resp = rx
+        .recv_timeout(EXEC_TIMEOUT)
+        .map_err(|_| anyhow!("client did not receive node response within time limit"))?;
+    if let packet_models::Response::ResultStream { status, .. } = resp {
+        assert!(
+            status == packet_models::ResultStatus::Pending,
+            "should receive pending response from node, got: {resp:?}"
+        );
+    } else {
+        panic!("received invalid response: {resp:?}");
+    }
+
+    println!("Killing node");
+    child_node.kill()?;
+    loop {
+        // note: if timeout, then we drained all recv buffer, which means the disconnect response is never sent
+        let resp = rx
+            .recv_timeout(EXEC_TIMEOUT)
+            .map_err(|_| anyhow!("client did not receive NodeDisconnected within time limit"))?;
+        if matches!(resp, packet_models::Response::NodeDisconnected) {
+            break;
+        }
+    }
+
+    Ok(())
+}
 
 // Test to ensure serialized commands can be executed in parallel.
 //
@@ -190,6 +306,54 @@ fn command_allowlist() -> Result<()> {
 // Note: All non-serialized (command, response) pairs are tested with exhaustive match.
 // #[test]
 // fn non_serialized_commands() {}
+
+/// Test whether hub detects client disconnect and performs cleanup within `UNIX_KEEPALIVE_TIMEOUT`.
+#[test]
+fn client_timeout() -> Result<()> {
+    // generate config
+    let socket = utils::socket::TempSocket::new()?;
+    let (cfg_hub, cfg_nodes) = utils::config::pair(1, false, false, false);
+    let config = utils::config::merge(cfg_hub, cfg_nodes.first().cloned().unwrap());
+
+    // spawn hub only
+    println!("Spawning hub daemon");
+    let mut child_hub = utils::spawn_daemon(utils::Daemon::Hub, &config, &socket)?;
+    thread::sleep(Duration::from_millis(10));
+    let proc_s = utils::get_proc(child_hub.id())?;
+    println!("tc = {}, fdc = {}", proc_s.tc, proc_s.fdc);
+
+    // build socket manually so we can control lifetime
+    println!("Subscribing to node update");
+    let mut s =
+        client_utils::ClientSocket::from_path(socket.get_path().to_str().unwrap().to_owned())?;
+    let rx = s.subscribe()?;
+
+    // spawn node, and we check if we receive node update
+    println!("Spawning node daemon");
+    let mut child_node = utils::spawn_daemon(utils::Daemon::Node, &config, &socket)?;
+    let (node_serial, data) = rx
+        .recv_timeout(CONNECT_TIMEOUT)
+        .map_err(|_| anyhow!("client did not receive node update within time limit"))?;
+    println!(
+        "Received {:?}",
+        hub_models::ClientResponse::NodeUpdate { node_serial, data }
+    );
+
+    // initiate cleanup
+    println!("Closing client socket");
+    s.shutdown();
+    // killing node triggers `NodeDisconnect` event, which closes client-side socket
+    println!("Killing node");
+    child_node.kill()?;
+    child_hub.wait_for_node_down()?;
+    s.wait();
+    // however, hub needs one more KeepAlive cycle to know socket is closed
+    child_hub.wait_for_client_disconnect()?;
+
+    utils::assert_proc(child_hub.id(), proc_s)?;
+
+    Ok(())
+}
 
 // Test to ensure hub disconnects node when `KeepAlive` times out.
 // #[test]

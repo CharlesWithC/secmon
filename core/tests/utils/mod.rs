@@ -26,6 +26,7 @@ pub mod wait;
 
 pub const LAUNCH_TIMEOUT: Duration = Duration::from_millis(1000); // timeout for hub/node launch
 pub const CONNECT_TIMEOUT: Duration = Duration::from_millis(3000); // timeout for node to connect/reconnect to hub
+pub const EXEC_TIMEOUT: Duration = Duration::from_millis(1000); // tiimeout for node to send an update to hub
 pub const DISCONNECT_TIMEOUT: Duration = Duration::from_millis(1000); // timeout for hub to detect that a node disconnected
 
 pub enum Daemon {
@@ -86,6 +87,7 @@ pub fn spawn_daemon(
         config_file.path().to_str().unwrap(),
         "--unix-socket", // note: this is ignored by node daemon
         unix_socket_path.get_path().to_str().unwrap(),
+        "-v",
     ]);
     let mut child = DaemonChild::spawn(&mut cmd)?;
     child.wait_for(
@@ -97,12 +99,47 @@ pub fn spawn_daemon(
     Ok(child)
 }
 
-/// Returns thread count from `/proc/{pid}/task`.
-pub fn thread_count(pid: u32) -> io::Result<usize> {
-    Ok(fs::read_dir(format!("/proc/{pid}/task"))?.count())
+/// Thread and open file descriptor count from a process.
+#[derive(Copy, Clone, PartialEq, Eq, Default)]
+pub struct Proc {
+    /// Thread count from `/proc/{pid}/task`.
+    pub tc: usize,
+    /// Open file descriptor count from `/proc/{pid}/fd`.
+    pub fdc: usize,
 }
 
-/// Returns open FD count from `/proc/{pid}/fd`.
-pub fn open_fd_count(pid: u32) -> io::Result<usize> {
-    Ok(fs::read_dir(format!("/proc/{pid}/fd"))?.count())
+/// Returns `Proc` for process `pid`.
+pub fn get_proc(pid: u32) -> io::Result<Proc> {
+    let tc = fs::read_dir(format!("/proc/{pid}/task"))?.count();
+    let fdc = fs::read_dir(format!("/proc/{pid}/fd"))?.count();
+    Ok(Proc { tc, fdc })
+}
+
+/// Helper function to wait until `get_proc(pid)` is same as `proc_s`, or timeout after 1000ms.
+///
+/// If not the same, then assertion will fail.
+pub fn assert_proc(pid: u32, proc_s: Proc) -> Result<()> {
+    let (ok, wait_time, proc) = wait::wait_cond(
+        get_proc(pid)?,
+        |proc| *proc == proc_s,
+        |proc| {
+            *proc = get_proc(pid)?;
+            Ok(())
+        },
+        Duration::from_millis(1000),
+        Duration::from_millis(10),
+    )?;
+
+    println!("tc = {}, fdc = {}", proc.tc, proc.fdc);
+    println!(
+        "Thread count and open file descriptor count lookup completed in {}ms",
+        wait_time.as_millis()
+    );
+    assert!(
+        ok,
+        "Number of threads (tc) and open file descriptors (fdc) should be same as at start time (tc = {} -> {}, fdc = {} -> {})",
+        proc_s.tc, proc.tc, proc_s.fdc, proc.fdc
+    );
+
+    Ok(())
 }

@@ -29,9 +29,8 @@ fn stress_test() -> Result<()> {
     )?;
     child_hub.wait_for_hub_up()?;
     thread::sleep(Duration::from_millis(10));
-    let tc_s = utils::thread_count(child_hub.id())?;
-    let fdc_s = utils::open_fd_count(child_hub.id())?;
-    println!("tc = {tc_s}, fdc = {fdc_s}");
+    let proc_s = utils::get_proc(child_hub.id())?;
+    println!("tc = {}, fdc = {}", proc_s.tc, proc_s.fdc);
 
     // spawn nodes
     println!("Spawning {NODE_COUNT} node daemons");
@@ -69,42 +68,21 @@ fn stress_test() -> Result<()> {
     }
 
     // wait for all nodes to disconnect
-    let mut ok = false;
-    let mut wait_time = 0;
-    let mut nodes = socket.list_nodes()?;
-    for _ in 0..DISCONNECT_TIMEOUT.as_millis() / 100 {
-        if !nodes.iter().any(|node| node.connected) {
-            ok = true;
-            break;
-        }
-        thread::sleep(Duration::from_millis(100));
-        wait_time += 100;
-        nodes = socket.list_nodes()?;
-    }
-    println!("Node list lookup completed in {wait_time}ms");
+    let (ok, wait_time, nodes) = utils::wait::wait_cond(
+        socket.list_nodes()?,
+        |nodes| !nodes.iter().any(|node| node.connected),
+        |nodes| {
+            *nodes = socket.list_nodes()?;
+            Ok(())
+        },
+        DISCONNECT_TIMEOUT,
+        Duration::from_millis(100),
+    )?;
+    println!("Node list lookup completed in {}ms", wait_time.as_millis());
     assert!(ok, "all nodes should be disconnected: {nodes:?}");
 
     // wait for client socket to disconnect (so tc/fdc stabilizes)
-    let mut ok = false;
-    let mut wait_time = 0;
-    let mut tc = 0;
-    let mut fdc = 0;
-    for _ in 0..100 {
-        tc = utils::thread_count(child_hub.id())?;
-        fdc = utils::open_fd_count(child_hub.id())?;
-        if tc == tc_s && fdc == fdc_s {
-            ok = true;
-            break;
-        }
-        thread::sleep(Duration::from_millis(10));
-        wait_time += 10;
-    }
-    println!("tc = {tc}, fdc = {fdc}");
-    println!("Thread count and open file descriptor count lookup completed in {wait_time}ms");
-    assert!(
-        ok,
-        "Number of threads (tc) and open file descriptors (fdc) should be same as at start time (tc = {tc_s} -> {tc}, fdc = {fdc_s} -> {fdc})"
-    );
+    utils::assert_proc(child_hub.id(), proc_s)?;
 
     Ok(())
 }

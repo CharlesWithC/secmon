@@ -1,9 +1,10 @@
 use anyhow::{Result, anyhow};
+use secmon::models::hub::UNIX_KEEPALIVE_INTERVAL;
 use std::thread;
 use std::time::{Duration, Instant};
 
 use crate::utils::child::DaemonChild;
-use crate::utils::{CONNECT_TIMEOUT, DISCONNECT_TIMEOUT, LAUNCH_TIMEOUT};
+use crate::utils::{CONNECT_TIMEOUT, DISCONNECT_TIMEOUT, EXEC_TIMEOUT, LAUNCH_TIMEOUT};
 
 impl DaemonChild {
     /// Blocks and waits for `text` from output given `timeout`.
@@ -62,6 +63,15 @@ impl DaemonChild {
         )
     }
 
+    /// Helper function to wait for node to send an update to hub.
+    pub fn wait_for_node_update(&mut self) -> Result<()> {
+        self.wait_for(
+            "NodeUpdate",
+            EXEC_TIMEOUT,
+            anyhow!("hub did not receive a node update within time limit"),
+        )
+    }
+
     /// Helper function to wait for node to disconnect from hub.
     pub fn wait_for_node_down(&mut self) -> Result<()> {
         self.wait_for(
@@ -70,4 +80,44 @@ impl DaemonChild {
             anyhow!("node did not disconnect from hub within time limit"),
         )
     }
+
+    /// Helper function to wait for client to disconnect from hub.
+    pub fn wait_for_client_disconnect(&mut self) -> Result<()> {
+        self.wait_for(
+            "Error while handling local connection",
+            UNIX_KEEPALIVE_INTERVAL + Duration::from_millis(10),
+            anyhow!("client did not disconnect from hub within time limit"),
+        )
+    }
+}
+
+/// Wait for `cond(state)` to be satisfied within `timeout` ms,
+/// by polling and calling `upd(state)` every `poll_interval` ms.
+///
+/// Note: First condition check happens immediately when `wait_cond` is called.
+///
+/// Returns tuple `(ok, wait_time, state)`.
+/// - `ok=true` only if `cond` is satisfied within `timeout`.
+/// - `wait_time` is time took before `cond` is satisfied / timeout.
+/// - `state` is the final state before `cond` is satisfied / timeout.
+pub fn wait_cond<T, F, G>(
+    mut state: T,
+    cond: F,
+    mut upd: G,
+    timeout: Duration,
+    poll_interval: Duration,
+) -> Result<(bool, Duration, T)>
+where
+    F: Fn(&T) -> bool,
+    G: FnMut(&mut T) -> Result<()>,
+{
+    let start_time = Instant::now();
+    for _ in 0..timeout.as_millis() / poll_interval.as_millis() {
+        if cond(&state) {
+            return Ok((true, Instant::now() - start_time, state));
+        }
+        thread::sleep(poll_interval);
+        upd(&mut state)?;
+    }
+    Ok((cond(&state), Instant::now() - start_time, state))
 }
