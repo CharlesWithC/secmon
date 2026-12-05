@@ -175,6 +175,8 @@ fn thread_main(stream: TcpStream, hub_state: &HubStateMutex) -> Result<()> {
     stream.set_write_timeout(Some(TCP_KEEPALIVE_INTERVAL * 3))?;
     stream.set_read_timeout(Some(TCP_KEEPALIVE_INTERVAL * 3))?;
 
+    stream.set_nodelay(true)?;
+
     // wrap stream
     // note: encryption is disabled during handshake as `noise=None`
     let mut stream = NoisyStream {

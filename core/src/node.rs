@@ -38,6 +38,8 @@ pub fn main() -> Result<()> {
         let result = thread::scope(|s| {
             let stream = TcpStream::connect((*ip, *port))?;
 
+            stream.set_nodelay(true)?;
+
             #[cfg(feature = "fault-injection")]
             if let Some(true) = crate::fault::get_fault_config!(node_stall) {
                 // need to write some junk to hub, because o/w hub kills by keepalive
