@@ -62,6 +62,49 @@ Tests may be ran with `cargo test` or `cargo nextest run`.
 Random ports and temporary sockets are used to avoid conflicts when running tests in parallel.
 
 Note: The tests utilize [secmon-utils](../utils/README.md) for client-hub socket communication.
+
+## Benchmark
+
+Basic benchmark with different configurations for node count, command execution and noise protocol can be found in [./benches/main.rs](./benches/main.rs). Note that the benchmark indicates a lower-bound of secmon's performance, because all nodes are spawned locally, which may contend resources in command execution.
+
+Benchmarks may be ran with `cargo bench`.
+
+Results on a Ryzen 7 8840HS laptop (8C/16T):
+
+| benchmark | fastest | slowest | median | mean | samples |
+|---|---:|---:|---:|---:|---:|
+| `noise-off/nodes-1/execs-0` | 3.199 ms | 5.519 ms | 4.207 ms | 4.308 ms | 3 |
+| `noise-off/nodes-1/execs-1` | 4.913 ms | 6.078 ms | 5.025 ms | 5.339 ms | 3 |
+| `noise-off/nodes-1/execs-10` | 5.258 ms | 7.662 ms | 5.319 ms | 6.08 ms | 3 |
+| `noise-off/nodes-1/execs-100` | 20.48 ms | 20.83 ms | 20.75 ms | 20.68 ms | 3 |
+| `noise-off/nodes-10/execs-0` | 16.48 ms | 18.24 ms | 16.94 ms | 17.22 ms | 3 |
+| `noise-off/nodes-10/execs-1` | 17.86 ms | 19.39 ms | 18.05 ms | 18.44 ms | 3 |
+| `noise-off/nodes-10/execs-10` | 38.33 ms | 44.22 ms | 43.06 ms | 41.87 ms | 3 |
+| `noise-off/nodes-10/execs-100` | 169.9 ms | 176.7 ms | 174.3 ms | 173.7 ms | 3 |
+| `noise-off/nodes-100/execs-0` | 151.3 ms | 153.8 ms | 153.1 ms | 152.8 ms | 3 |
+| `noise-off/nodes-100/execs-1` | 171.5 ms | 175.6 ms | 174.5 ms | 173.9 ms | 3 |
+| `noise-off/nodes-100/execs-10` | 311.3 ms | 317.4 ms | 315.8 ms | 314.8 ms | 3 |
+| `noise-off/nodes-100/execs-100` | 1.723 s | 1.761 s | 1.723 s | 1.736 s | 3 |
+| `noise-off/nodes-1000/execs-0` | 1.537 s | 1.554 s | 1.549 s | 1.547 s | 3 |
+| `noise-off/nodes-1000/execs-1` | 1.726 s | 1.737 s | 1.733 s | 1.732 s | 3 |
+| `noise-off/nodes-1000/execs-10` | 3.299 s | 3.36 s | 3.349 s | 3.336 s | 3 |
+| `noise-off/nodes-1000/execs-100` | 19.07 s | 19.19 s | 19.09 s | 19.12 s | 3 |
+| `noise-on/nodes-1/execs-0` | 4.18 ms | 5.842 ms | 5.453 ms | 5.158 ms | 3 |
+| `noise-on/nodes-1/execs-1` | 5.271 ms | 16.73 ms | 6.075 ms | 9.361 ms | 3 |
+| `noise-on/nodes-1/execs-10` | 6.31 ms | 6.635 ms | 6.447 ms | 6.464 ms | 3 |
+| `noise-on/nodes-1/execs-100` | 23.12 ms | 25.55 ms | 24.82 ms | 24.5 ms | 3 |
+| `noise-on/nodes-10/execs-0` | 17.72 ms | 18.02 ms | 17.75 ms | 17.83 ms | 3 |
+| `noise-on/nodes-10/execs-1` | 18.94 ms | 20.69 ms | 19.02 ms | 19.55 ms | 3 |
+| `noise-on/nodes-10/execs-10` | 33.04 ms | 42.65 ms | 41.7 ms | 39.13 ms | 3 |
+| `noise-on/nodes-10/execs-100` | 192.9 ms | 198.9 ms | 193.3 ms | 195 ms | 3 |
+| `noise-on/nodes-100/execs-0` | 151.7 ms | 156.8 ms | 154 ms | 154.2 ms | 3 |
+| `noise-on/nodes-100/execs-1` | 168.7 ms | 176.5 ms | 172.6 ms | 172.6 ms | 3 |
+| `noise-on/nodes-100/execs-10` | 331 ms | 336.5 ms | 334.7 ms | 334.1 ms | 3 |
+| `noise-on/nodes-100/execs-100` | 1.889 s | 1.895 s | 1.894 s | 1.893 s | 3 |
+| `noise-on/nodes-1000/execs-0` | 1.545 s | 1.548 s | 1.546 s | 1.547 s | 3 |
+| `noise-on/nodes-1000/execs-1` | 1.744 s | 1.748 s | 1.748 s | 1.746 s | 3 |
+| `noise-on/nodes-1000/execs-10` | 3.429 s | 3.438 s | 3.437 s | 3.435 s | 3 |
+| `noise-on/nodes-1000/execs-100` | 19.59 s | 19.74 s | 19.65 s | 19.66 s | 3 |
   
 ## Remarks
 

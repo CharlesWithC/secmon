@@ -25,7 +25,7 @@ pub fn get_proc(pid: u32) -> io::Result<Proc> {
 ///
 /// If not the same, then assertion will fail.
 pub fn assert_proc(pid: u32, proc_s: Proc) -> Result<()> {
-    let (ok, wait_time, proc) = utils::wait::wait_cond(
+    let (ok, _, proc) = utils::wait::wait_cond(
         get_proc(pid)?,
         |proc| *proc == proc_s,
         |proc| {
@@ -36,10 +36,6 @@ pub fn assert_proc(pid: u32, proc_s: Proc) -> Result<()> {
         Duration::from_millis(10),
     )?;
 
-    println!(
-        "Thread count and open file descriptor count lookup completed in {}ms",
-        wait_time.as_millis()
-    );
     assert!(
         ok,
         "Number of threads (tc) and open file descriptors (fdc) should be same as at start time (tc = {} -> {}, fdc = {} -> {})",

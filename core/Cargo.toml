@@ -2,7 +2,25 @@
 name = "secmon"
 version = "2.2.0"
 edition = "2024"
-default-run = 'secmon'
+default-run = "secmon"
+
+[lib]
+test = false            # disable non-existent unit tests
+doctest = false         # disable non-existent doc tests
+bench = false
+[[bin]]
+name = "secmon"
+test = false            # disable non-existent unit tests
+bench = false
+
+[[bench]]
+name = "main"
+harness = false
+
+[features]
+config-serialization = []
+frequent-keepalive = []
+fault-injection = []
 
 [dependencies]
 anyhow = "1.0.102"
@@ -11,11 +29,12 @@ chrono = "0.4.44"
 colored = "3.1.1"
 const_format = "0.2.37"
 crossbeam-channel = "0.5.15"
+divan = "0.1.21"
 gethostname = "1.1.0"
 getrandom = "0.4.3"
 libc = "0.2.186"
 paste = "1.0.15"
-postcard = {version = "1.1.3", features = ["use-std"]}
+postcard = { version = "1.1.3", features = ["use-std"] }
 serde = "1.0.228"
 shlex = "1.3.0"
 snow = "0.10.0"
@@ -24,22 +43,10 @@ users = "0.11.0"
 wait-timeout = "0.2.1"
 
 [dev-dependencies]
+cargo-husky = { version = "1", features = ["user-hooks"] }
+delegate = "0.13.5"
+portpicker = "0.1.1"
+rand = "0.10.4"
 secmon = { path = ".", features = ["config-serialization", "frequent-keepalive", "fault-injection"] }
 secmon-utils = { path = "../utils" }
-cargo-husky = { version = "1", features = ["user-hooks"] }
-portpicker = "0.1.1"
 tempfile = "3.27.0"
-rand = "0.10.4"
-delegate = "0.13.5"
-
-[features]
-config-serialization = []
-frequent-keepalive = []
-fault-injection = []
-
-[lib]
-test = false            # disable non-existent unit tests
-doctest = false         # disable non-existent doc tests
-[[bin]]
-name = "secmon"
-test = false            # disable non-existent unit tests

@@ -157,8 +157,7 @@ fn command_handling() -> Result<()> {
         script_file,
         "for i in {{1..{COUNT_ITERS}}}; do echo $i; sleep {}; done;",
         COUNT_SLEEP_INTERVAL.as_millis() as f64 / 1000.0
-    )
-    .unwrap();
+    )?;
 
     // generate config
     let socket = utils::socket::TempSocket::new()?;
@@ -320,8 +319,7 @@ fn disconnect_handling() -> Result<()> {
         "for i in {{1..{COUNT_ITERS}}}; do echo $i; sleep {}; done; echo -n {FLAG_CONTENT} > {}",
         COUNT_SLEEP_INTERVAL.as_millis() as f64 / 1000.0,
         flag_file.path().to_str().unwrap()
-    )
-    .unwrap();
+    )?;
 
     // generate config
     let socket = utils::socket::TempSocket::new()?;
