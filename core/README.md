@@ -4,9 +4,9 @@ The core `hub` and `node` daemon, plus a minimal viable implementation of cli cl
 
 This package contains definitions of all models, traits and methods, which are public for integration use.
 
-## Basic Usage
+## Usage
 
-Modify and copy [`config.toml`](./src/config.toml) to `~/.config/secmon/config.toml` or `/etc/secmon/config.toml`, or use `-c /path/to/config.toml` at launch time.
+Copy [`config.toml`](./src/config.toml) to `~/.config/secmon/config.toml` or `/etc/secmon/config.toml`, or use `-c /path/to/config.toml` at launch time. Optionally modify the config file to satisfy deployment needs.
 
 Start daemon with `secmon <hub|node>`.
 
@@ -23,7 +23,7 @@ The following commands can be used on the `hub` server:
 
 Note that no arbitrary command execution is allowed and each node must explicitly configure an allowlist for commands. Also, no command arguments are allowed to prevent non-whitelisted commands from being maliciously injected by abusing arguments. 
 
-See `secmon help` for detailed information on using the program.
+See `secmon help` for more information.
 
 ## Crypto
 

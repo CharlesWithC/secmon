@@ -4,7 +4,7 @@ Discord webhook integration for node updates.
 
 This is a minimal viable implementation that sends ssh/su updates to a single webhook. Advanced features such as multiple webhooks are not supported, as the focus of the project is not to develop a perfect Discord integration.
 
-## Basic Usage
+## Usage
 
 Configure required `webhook` and optional `message` in `config.toml`.
 

@@ -4,7 +4,7 @@ HTTP server integration that exposes unix-socket-based hub command interface ove
 
 This integration should allow clients written in other programming languages to easily communicate with the hub daemon, as the HTTP server handles translation between json serialization and postcard binary serialization.
 
-## Basic Usage
+## Usage
 
 Start http server with `secmon-http`.
 
@@ -46,7 +46,7 @@ curl -X POST \
      http://localhost:9993/1/execute
 ```
 
-See `secmon-http help` for detailed information on using the program.
+See `secmon-http help` for more information.
 
 ## Remarks
 
