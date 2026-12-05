@@ -30,7 +30,7 @@ macro_rules! __get_config {
     ( $field: ident ) => {
         &CONFIG
             .get()
-            .expect("Unable to read global config variable")
+            .expect("unable to read global config variable")
             .$field
     };
 }

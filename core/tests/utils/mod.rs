@@ -26,7 +26,7 @@ pub mod wait;
 
 pub const LAUNCH_TIMEOUT: Duration = Duration::from_millis(1000); // timeout for hub/node launch
 pub const CONNECT_TIMEOUT: Duration = Duration::from_millis(3000); // timeout for node to connect/reconnect to hub
-pub const EXEC_TIMEOUT: Duration = Duration::from_millis(1000); // tiimeout for node to send an update to hub
+pub const NODE_UPDATE_TIMEOUT: Duration = Duration::from_millis(1000); // tiimeout for node to send an update to hub
 pub const DISCONNECT_TIMEOUT: Duration = Duration::from_millis(1000); // timeout for hub to detect that a node disconnected
 
 pub enum Daemon {

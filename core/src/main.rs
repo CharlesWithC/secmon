@@ -10,6 +10,9 @@ use secmon::utils::{
     gen_keypair, gen_psk, get_socket_path, init_from_generic_args, sanitize_generic_args,
 };
 
+#[cfg(feature = "fault-injection")]
+mod fault;
+
 const USAGE: &str = const_format::formatcp!(
     "Usage:
   secmon hub                        launch hub daemon
@@ -140,9 +143,42 @@ fn launch(args: &[String]) -> Result<()> {
     Ok(())
 }
 
+/// Handle debug/testing features, specifically:
+/// - Prints warnings that certain features are enabled.
+/// - Parses and prints fault configuration if `fault-injection` is enabled.
+#[cfg(any(feature = "frequent-keepalive", feature = "fault-injection"))]
+fn handle_features() {
+    use colored::Colorize;
+
+    #[cfg(feature = "frequent-keepalive")]
+    println!(
+        "{}",
+        "WARNING (frequent-keepalive): KEEPALIVE_INTERVAL for TCP and UNIX is reduced to 1 second"
+            .yellow()
+            .bold()
+    );
+
+    #[cfg(feature = "fault-injection")]
+    {
+        println!(
+            "{}",
+            "WARNING (fault-injection): Unexpected behaviors may occur depending on fault configuration"
+                .yellow()
+                .bold()
+        );
+        if let Err(e) = fault::parse_fault_config() {
+            eprintln!("{e}");
+            process::exit(1);
+        };
+    }
+}
+
 fn main() {
     let args: Vec<String> = env::args().collect();
     let sanitized_args = sanitize_generic_args(&args);
+
+    #[cfg(any(feature = "frequent-keepalive", feature = "fault-injection"))]
+    handle_features();
 
     if args.len() < 2 {
         println!("{USAGE}");
@@ -160,10 +196,10 @@ fn main() {
         _ => {} // not a simple command! keep going!
     }
 
-    init_from_generic_args(&args, &CONFIG).unwrap_or_else(|e| {
+    if let Err(e) = init_from_generic_args(&args, &CONFIG) {
         eprintln!("{e}");
         process::exit(1);
-    });
+    };
 
     if let Err(e) = launch(&sanitized_args) {
         eprintln!("{e}");

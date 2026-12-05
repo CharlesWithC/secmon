@@ -121,6 +121,14 @@ pub fn main() -> Result<()> {
                 }
             }
 
+            #[cfg(feature = "fault-injection")]
+            #[expect(clippy::while_immutable_condition, reason = "it is an infinite loop")]
+            crate::fault::get_fault_config!(node_stall).inspect(|&stall| {
+                while stall {
+                    std::thread::park();
+                }
+            });
+
             // sender & receiver for stream writer (`sw`)
             // everything to be sent to stream should be sent to `sw_s`
             // anything received by `sw_r` is written to `stream`

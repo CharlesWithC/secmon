@@ -4,7 +4,7 @@ use std::thread;
 use std::time::{Duration, Instant};
 
 use crate::utils::child::DaemonChild;
-use crate::utils::{CONNECT_TIMEOUT, DISCONNECT_TIMEOUT, EXEC_TIMEOUT, LAUNCH_TIMEOUT};
+use crate::utils::{CONNECT_TIMEOUT, DISCONNECT_TIMEOUT, LAUNCH_TIMEOUT, NODE_UPDATE_TIMEOUT};
 
 impl DaemonChild {
     /// Blocks and waits for `text` from output given `timeout`.
@@ -67,7 +67,7 @@ impl DaemonChild {
     pub fn wait_for_node_update(&mut self) -> Result<()> {
         self.wait_for(
             "NodeUpdate",
-            EXEC_TIMEOUT,
+            NODE_UPDATE_TIMEOUT,
             anyhow!("hub did not receive a node update within time limit"),
         )
     }

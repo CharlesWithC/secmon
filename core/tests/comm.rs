@@ -10,7 +10,6 @@ use std::time::Duration;
 use tempfile::NamedTempFile;
 
 use crate::utils::CONNECT_TIMEOUT;
-use crate::utils::EXEC_TIMEOUT;
 
 mod utils;
 
@@ -226,7 +225,7 @@ fn disconnect_handling() -> Result<()> {
     let mut s =
         client_utils::ClientSocket::from_path(socket.get_path().to_str().unwrap().to_owned())?;
     let rx = s.execute(node_serial, COMMAND_LABEL.to_owned(), None)?;
-    let resp = rx.recv_timeout(EXEC_TIMEOUT)?;
+    let resp = rx.recv_timeout(Duration::from_millis(20))?;
     if let packet_models::Response::ResultStream { status, .. } = resp {
         assert!(
             status == packet_models::ResultStatus::Pending,
@@ -267,7 +266,7 @@ fn disconnect_handling() -> Result<()> {
     println!("Requesting command execution for {COMMAND_LABEL:?}");
     let rx = socket.execute(node_serial, COMMAND_LABEL.to_owned(), None)?;
     let resp = rx
-        .recv_timeout(EXEC_TIMEOUT)
+        .recv_timeout(Duration::from_millis(20))
         .map_err(|_| anyhow!("client did not receive node response within time limit"))?;
     if let packet_models::Response::ResultStream { status, .. } = resp {
         assert!(
@@ -283,7 +282,7 @@ fn disconnect_handling() -> Result<()> {
     loop {
         // note: if timeout, then we drained all recv buffer, which means the disconnect response is never sent
         let resp = rx
-            .recv_timeout(EXEC_TIMEOUT)
+            .recv_timeout(Duration::from_millis(20))
             .map_err(|_| anyhow!("client did not receive NodeDisconnected within time limit"))?;
         if matches!(resp, packet_models::Response::NodeDisconnected) {
             break;

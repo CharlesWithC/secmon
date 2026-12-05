@@ -35,6 +35,21 @@ A helper command `secmon genkey <pair|psk>` is provided to conveniently generate
 
 Details about the implementation can be found in [`crypto.rs`](./src/crypto.rs).
 
+## Features
+
+Features are primarily intended for debugging and testing purposes. The following features are supported:
+
+- `config-serialization`: Implements `Serialize` for configuration structs. Note that re-serialized config may not be the same as original, e.g. empty values are filled with defaults.
+- `frequent-keepalive`: Reduces `KEEPALIVE_INTERVAL` for `TCP` and `UNIX` to 1 second.
+- `fault-injection`: Injects configurable procedures that make the program behave abnormally.
+
+For `fault-injection`, fault procedures are hard-coded, and may be enabled via environment variables:
+
+| Variable | Type | Daemon | Effect |
+|---|---|---|---|
+| `FAULT_NODE_STATE_DELAY` | `u64` | node | Delays response to `Request::NodeState` by the given duration (in seconds). |
+| `FAULT_NODE_STALL` | `bool` | node | If `true`, hangs node indefinitely after completing handshake with hub. |
+  
 ## Notes
 
 `hub` does not monitor its own resources, so a separate `node` should be launched on the same server as `hub`.
