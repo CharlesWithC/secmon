@@ -166,7 +166,7 @@ fn handshake_timeout() -> Result<()> {
 
     // spawn node with fault
     println!("Spawning node daemon with fault");
-    let env = HashMap::from([("FAULT_NODE_SILENCE".to_owned(), "true".to_owned())]);
+    let env = HashMap::from([("FAULT_NODE_STALL".to_owned(), "true".to_owned())]);
     let mut _child_node =
         utils::spawn_node(cfg_nodes.first().unwrap().clone(), &socket, Some(env))?;
 

@@ -39,11 +39,11 @@ pub fn main() -> Result<()> {
             let stream = TcpStream::connect((*ip, *port))?;
 
             #[cfg(feature = "fault-injection")]
-            if let Some(true) = crate::fault::get_fault_config!(node_silence) {
+            if let Some(true) = crate::fault::get_fault_config!(node_stall) {
                 // need to write some junk to hub, because o/w hub kills by keepalive
-                let mut stream = stream;
+                let mut stream = stream.try_clone()?;
                 let _ = std::io::Write::write(&mut stream, &0x7FFFu32.to_be_bytes());
-                loop {
+                for _ in 0..0x7FFFFu32 {
                     let _ = std::io::Write::write(&mut stream, &[0u8]);
                     thread::sleep(TCP_KEEPALIVE_INTERVAL * 2);
                 }
@@ -133,12 +133,11 @@ pub fn main() -> Result<()> {
             }
 
             #[cfg(feature = "fault-injection")]
-            #[expect(clippy::while_immutable_condition, reason = "it is an infinite loop")]
-            crate::fault::get_fault_config!(node_stall).inspect(|&stall| {
-                while stall {
+            if let Some(true) = crate::fault::get_fault_config!(node_silence) {
+                loop {
                     std::thread::park();
                 }
-            });
+            };
 
             // sender & receiver for stream writer (`sw`)
             // everything to be sent to stream should be sent to `sw_s`

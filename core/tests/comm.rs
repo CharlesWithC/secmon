@@ -433,7 +433,7 @@ fn timeout_handling() -> Result<()> {
     // TEST 2: NODE TIMEOUT
     // spawn node with fault
     println!("Spawning node daemon with fault");
-    let env = HashMap::from([("FAULT_NODE_STALL".to_owned(), "true".to_owned())]);
+    let env = HashMap::from([("FAULT_NODE_SILENCE".to_owned(), "true".to_owned())]);
     let mut child_node = utils::spawn_daemon(utils::Daemon::Node, &config, &socket, Some(env))?;
     child_node.wait_for_node_up()?;
 

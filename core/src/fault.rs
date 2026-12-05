@@ -7,10 +7,10 @@ pub static FAULT_CONFIG: OnceLock<FaultConfig> = OnceLock::new();
 /// Fault configuration for `fault-injection` feature.
 #[derive(Default)]
 pub struct FaultConfig {
-    /// Hangs node indefinitely immediately after establishing TCP connection with hub.
-    pub node_silence: Option<bool>,
-    /// Hangs node indefinitely immediately after completing protocol handshake with hub.
+    /// Makes node send `0x7FFF` bytes of `0u8` every `TCP_KEEPALIVE_INTERVAL * 2` after establishing TCP connection with hub.
     pub node_stall: Option<bool>,
+    /// Hangs node indefinitely immediately after completing protocol handshake with hub.
+    pub node_silence: Option<bool>,
     /// Delays response to `Request::NodeState` by the given duration (in seconds).
     pub node_state_delay: Option<u64>,
 }
@@ -44,8 +44,8 @@ pub fn parse_fault_config() -> Result<()> {
         };
     }
 
-    parse_one!("FAULT_NODE_SILENCE", node_silence);
     parse_one!("FAULT_NODE_STALL", node_stall);
+    parse_one!("FAULT_NODE_SILENCE", node_silence);
     parse_one!("FAULT_NODE_STATE_DELAY", node_state_delay);
 
     assert!(
