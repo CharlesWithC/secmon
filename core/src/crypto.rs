@@ -27,7 +27,7 @@ pub const NOISE_TAGLEN: usize = 16;
 /// Maximum handshake message length for XK handshake.
 pub const NOISE_HANDSHAKE_MAXLEN: usize = 64;
 /// Maximum handshake time.
-pub const NOISE_HANDSHAKE_MAXTIME: Duration = Duration::from_secs(5);
+pub const NOISE_HANDSHAKE_TIMEOUT: Duration = Duration::from_secs(5);
 /// Plain text data chunk size for noise protocol.
 pub const NOISE_CHUNK_SIZE: usize = NOISE_MAXLEN - NOISE_TAGLEN;
 /// Maximum number of chunks allowed for each message.

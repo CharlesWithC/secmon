@@ -7,7 +7,7 @@ use crate::utils::{CONNECT_TIMEOUT, DISCONNECT_TIMEOUT};
 
 mod utils;
 
-/// Stress test with lots of node and client connections, with noise enabled.
+/// Stress test with lots of node and client connections, with noise (psk w/o whitelist) enabled.
 ///
 /// This also checks hub thread and open file descriptor count for potential leaks.
 #[test]
@@ -19,15 +19,7 @@ fn stress_test() -> Result<()> {
 
     // spawn hub
     println!("Spawning hub daemon");
-    let mut child_hub = utils::spawn_daemon(
-        utils::Daemon::Hub,
-        &secmon::config::Config {
-            hub: cfg_hub,
-            ..Default::default()
-        },
-        &socket,
-        None,
-    )?;
+    let mut child_hub = utils::spawn_hub(cfg_hub, &socket, None)?;
     child_hub.wait_for_hub_up()?;
     thread::sleep(Duration::from_millis(50));
     let proc_s = utils::proc::get_proc(child_hub.id())?;
@@ -36,15 +28,7 @@ fn stress_test() -> Result<()> {
     println!("Spawning {NODE_COUNT} node daemons");
     let mut child_nodes: Vec<DaemonChild> = Vec::new();
     for cfg_node in cfg_nodes.iter() {
-        let child_node = utils::spawn_daemon(
-            utils::Daemon::Node,
-            &secmon::config::Config {
-                node: cfg_node.clone(),
-                ..Default::default()
-            },
-            &socket,
-            None,
-        )?;
+        let child_node = utils::spawn_node(cfg_node.clone(), &socket, None)?;
         child_nodes.push(child_node);
     }
     child_hub.wait_for(
@@ -88,18 +72,85 @@ fn stress_test() -> Result<()> {
     Ok(())
 }
 
-// Test to ensure basic noise handshake works.
-// #[test]
-// fn basic_handshake() {}
+/// Test to ensure wrong psk breaks handshake.
+#[test]
+fn wrong_psk() -> Result<()> {
+    // generate config
+    let socket = utils::socket::TempSocket::new()?;
+    let (cfg_hub, cfg_nodes) = utils::config::pair(1, true, true, false);
+    let mut cfg_node = cfg_nodes.first().unwrap().clone();
+    cfg_node.noise.preshared_key = secmon::crypto::Key::default();
 
-// Test to ensure wrong psk breaks handshake.
-// #[test]
-// fn wrong_psk() {}
+    // spawn hub
+    println!("Spawning hub daemon");
+    let mut child_hub = utils::spawn_hub(cfg_hub, &socket, None)?;
+    child_hub.wait_for_hub_up()?;
 
-// Test to ensure hub properly whitelists node based on public key and hostname.
-// #[test]
-// fn node_whitelist() {}
+    // spawn node with wrong psk
+    println!("Spawning node daemon with wrong psk");
+    let mut _child_node = utils::spawn_node(cfg_node, &socket, None)?;
 
-// Test to ensure hub disconnects if handshake is not completed within `NOISE_HANDSHAKE_MAXTIME`.
+    child_hub.wait_for(
+        "decrypt error",
+        CONNECT_TIMEOUT,
+        anyhow!("node should not be able to complete noise handshake"),
+    )?;
+
+    Ok(())
+}
+
+/// Test to ensure hub accepts node connection based on whitelist properly.
+///
+/// 1. Check if node with whitelisted public key and hostname can connect.
+/// 2. Check if node with whitelisted public key but wrong hostname can connect.
+/// 3. Check if node with non-whitelisted public key can connect.
+#[test]
+fn node_whitelist() -> Result<()> {
+    // generate config
+    let socket = utils::socket::TempSocket::new()?;
+    let (cfg_hub, cfg_nodes) = utils::config::pair(3, true, true, true);
+    let mut cfg_nodes_iter = cfg_nodes.iter();
+
+    // spawn hub
+    println!("Spawning hub daemon");
+    let mut child_hub = utils::spawn_hub(cfg_hub, &socket, None)?;
+    child_hub.wait_for_hub_up()?;
+
+    // spawn node with whitelisted public key and hostname
+    println!("Spawning node daemon with whitelisted public key and hostname");
+    let cfg_node = cfg_nodes_iter.next().unwrap().clone();
+    let mut child_node = utils::spawn_node(cfg_node, &socket, None)?;
+    child_node.wait_for_node_up()?;
+    child_node.kill()?;
+
+    // spawn node with whitelisted public key but wrong hostname
+    println!("Spawning node daemon with whitelisted public key and but wrong hostname");
+    let mut cfg_node = cfg_nodes_iter.next().unwrap().clone();
+    let hostname = utils::config::random_hostname();
+    cfg_node.hostname = hostname.clone();
+    let mut child_node = utils::spawn_node(cfg_node, &socket, None)?;
+    child_hub.wait_for(
+        format!("claims to be {hostname:?}").as_str(),
+        CONNECT_TIMEOUT,
+        anyhow!("hub should reject node connection because hostname is not whitelisted"),
+    )?;
+    child_node.kill()?;
+
+    // spawn node with non-whitelisted public key
+    println!("Spawning node daemon with non-whitelisted public key");
+    let mut cfg_node = cfg_nodes_iter.next().unwrap().clone();
+    cfg_node.noise.private_key = secmon::utils::gen_keypair().0;
+    let mut child_node = utils::spawn_node(cfg_node, &socket, None)?;
+    child_hub.wait_for(
+        "Node public key is not whitelisted",
+        CONNECT_TIMEOUT,
+        anyhow!("hub should reject node connection because public key is not whitelisted"),
+    )?;
+    child_node.kill()?;
+
+    Ok(())
+}
+
+// Test to ensure hub disconnects if handshake is not completed within `NOISE_HANDSHAKE_TIMEOUT`.
 // #[test]
 // fn handshake_timeout() {}

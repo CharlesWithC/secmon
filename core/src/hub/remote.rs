@@ -8,7 +8,7 @@ use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
 
 use secmon::config::{CONFIG, get_config};
 use secmon::crypto::{
-    Key, NOISE_HANDSHAKE_MAXLEN, NOISE_HANDSHAKE_MAXTIME, NOISE_MAXLEN, NOISE_PATTERN, NoiseShared,
+    Key, NOISE_HANDSHAKE_MAXLEN, NOISE_HANDSHAKE_TIMEOUT, NOISE_MAXLEN, NOISE_PATTERN, NoiseShared,
     NoisyStream,
 };
 use secmon::models::hub::{ChannelPacket, CleanupStateMutex, HubStateMutex, Node};
@@ -16,7 +16,7 @@ use secmon::models::node::{NodeDataError, NodeEvent, NodeUpdate, TCP_KEEPALIVE_I
 use secmon::models::packet::{Request, Response};
 use secmon::traits::iosered::IOSerialized;
 use secmon::traits::tryclone::TryClone;
-use secmon::utils::deadline_watchdog;
+use secmon::utils::watchdog;
 
 /// Returns a `NodeUpdate` object for `NodeEvent`.
 fn node_event(event: NodeEvent) -> NodeUpdate {
@@ -195,15 +195,15 @@ fn thread_main(stream: TcpStream, hub_state: &HubStateMutex) -> Result<()> {
 
         let killer = stream.stream.try_clone()?;
         let (watchdog_tx, watchdog_rx) = bounded::<()>(1);
-        deadline_watchdog(
+        watchdog(
             watchdog_rx,
-            NOISE_HANDSHAKE_MAXTIME,
+            NOISE_HANDSHAKE_TIMEOUT,
             || {},
             || {},
             move || {
                 println!(
                     "{address} failed to complete noise protocol handshake (timeout after {} seconds)",
-                    NOISE_HANDSHAKE_MAXTIME.as_secs()
+                    NOISE_HANDSHAKE_TIMEOUT.as_secs()
                 );
                 let _ = killer.shutdown(Shutdown::Both);
             },
@@ -260,7 +260,7 @@ fn thread_main(stream: TcpStream, hub_state: &HubStateMutex) -> Result<()> {
         if let Some(wanted) = wanted_hostname
             && wanted != hostname
         {
-            bail!("{address} claims to be {hostname}, but is whitelisted as {wanted}");
+            bail!("{address} claims to be {hostname:?}, but is whitelisted as {wanted:?}");
         }
 
         (serial, cmd_receiver) = handle_new_node(&address, &hostname, &group, hub_state);

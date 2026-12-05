@@ -9,14 +9,14 @@ mod data;
 mod handler;
 use secmon::config::{CONFIG, NodeConfig, NodeResource, get_config};
 use secmon::crypto::{
-    NOISE_HANDSHAKE_MAXLEN, NOISE_HANDSHAKE_MAXTIME, NOISE_MAXLEN, NOISE_PATTERN, NoiseShared,
+    NOISE_HANDSHAKE_MAXLEN, NOISE_HANDSHAKE_TIMEOUT, NOISE_MAXLEN, NOISE_PATTERN, NoiseShared,
     NoisyStream,
 };
 use secmon::models::node::{NodeDataError, NodeState, TCP_KEEPALIVE_INTERVAL};
 use secmon::models::packet::{Request, Response};
 use secmon::traits::iosered::IOSerialized;
 use secmon::traits::tryclone::TryClone;
-use secmon::utils::deadline_watchdog;
+use secmon::utils::watchdog;
 
 /// Node-side main function to communicate with hub.
 ///
@@ -58,15 +58,15 @@ pub fn main() -> Result<()> {
 
                 let killer = stream.stream.try_clone()?;
                 let (watchdog_tx, watchdog_rx) = bounded::<()>(1);
-                deadline_watchdog(
+                watchdog(
                     watchdog_rx,
-                    NOISE_HANDSHAKE_MAXTIME,
+                    NOISE_HANDSHAKE_TIMEOUT,
                     || {},
                     || {},
                     move || {
                         println!(
                             "Hub failed to complete noise protocol handshake (timeout after {} seconds)",
-                            NOISE_HANDSHAKE_MAXTIME.as_secs()
+                            NOISE_HANDSHAKE_TIMEOUT.as_secs()
                         );
                         let _ = killer.shutdown(Shutdown::Both);
                     },

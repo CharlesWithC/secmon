@@ -63,7 +63,9 @@ impl DaemonChild {
 
     /// Returns next `n` bytes of output and advance cursor.
     pub fn seek(&mut self, n: usize) -> Vec<u8> {
-        self.buffer.lock().unwrap().drain(..n).collect()
+        let buf = &mut self.buffer.lock().unwrap();
+        let len = buf.len();
+        buf.drain(..n.min(len)).collect()
     }
 }
 

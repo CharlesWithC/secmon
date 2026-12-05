@@ -70,6 +70,40 @@ pub fn spawn_pair(
     Ok((child_hub, child_node))
 }
 
+/// Helper function to spawn hub with no guarantee whether it is up.
+pub fn spawn_hub(
+    config: secmon::config::HubConfig,
+    socket: &TempSocket,
+    env: Option<HashMap<String, String>>,
+) -> Result<DaemonChild> {
+    spawn_daemon(
+        Daemon::Hub,
+        &secmon::config::Config {
+            hub: config,
+            ..Default::default()
+        },
+        socket,
+        env,
+    )
+}
+
+/// Helper function to spawn node with no guarantee whether it is up.
+pub fn spawn_node(
+    config: secmon::config::NodeConfig,
+    socket: &TempSocket,
+    env: Option<HashMap<String, String>>,
+) -> Result<DaemonChild> {
+    spawn_daemon(
+        Daemon::Node,
+        &secmon::config::Config {
+            node: config,
+            ..Default::default()
+        },
+        socket,
+        env,
+    )
+}
+
 /// Writes config to tempfile and spawns hub or node.
 ///
 /// Note: Config file is deleted at function return, since we do not need to preserve it.
