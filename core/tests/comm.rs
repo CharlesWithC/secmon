@@ -1,11 +1,12 @@
 use anyhow::{Result, anyhow};
 use secmon::models::hub as hub_models;
+use secmon::models::node::TCP_KEEPALIVE_INTERVAL;
 use secmon::models::packet as packet_models;
 use secmon::models::packet::Request::NodeState;
 use secmon_utils::client as client_utils;
+use std::collections::HashMap;
 use std::fs;
 use std::io::Write;
-use std::thread;
 use std::time::Duration;
 use tempfile::NamedTempFile;
 
@@ -45,7 +46,7 @@ fn sanity_check() -> Result<()> {
 
     // spawn hub and node
     println!("Spawning hub and node daemons");
-    let (mut child_hub, mut child_node) = utils::spawn_pair(&config, &socket)?;
+    let (mut child_hub, mut child_node) = utils::spawn_pair(&config, &socket, None)?;
 
     // test list nodes
     assert_one_node(true)?;
@@ -77,7 +78,7 @@ fn sanity_check() -> Result<()> {
 
     // test node reconnect
     println!("Respawning node");
-    let mut child_node = utils::spawn_daemon(utils::Daemon::Node, &config, &socket)?;
+    let mut child_node = utils::spawn_daemon(utils::Daemon::Node, &config, &socket, None)?;
     child_node.wait_for_node_up()?;
     assert_one_node(true)?;
 
@@ -90,7 +91,7 @@ fn sanity_check() -> Result<()> {
     println!("Killing hub");
     child_hub.kill()?; // we don't kill node; we let it auto reconnect
     println!("Spawning hub");
-    let mut child_hub = utils::spawn_daemon(utils::Daemon::Hub, &config, &socket)?;
+    let mut child_hub = utils::spawn_daemon(utils::Daemon::Hub, &config, &socket, None)?;
     child_hub.wait_for_hub_up()?;
     child_node.wait_for_node_up()?;
     assert_one_node(true)?;
@@ -99,7 +100,7 @@ fn sanity_check() -> Result<()> {
     println!("Killing node");
     child_node.kill()?;
     child_hub.wait_for_node_down()?;
-    let mut child_node = utils::spawn_daemon(utils::Daemon::Node, &config, &socket)?;
+    let mut child_node = utils::spawn_daemon(utils::Daemon::Node, &config, &socket, None)?;
     child_node.wait_for_node_up()?;
     let nodes = socket.list_nodes()?;
     assert!(
@@ -151,7 +152,7 @@ fn command_allowlist() -> Result<()> {
 
     // spawn hub and node
     println!("Spawning hub and node daemons");
-    let (mut _child_hub, mut _child_node) = utils::spawn_pair(&config, &socket)?;
+    let (mut _child_hub, mut _child_node) = utils::spawn_pair(&config, &socket, None)?;
 
     // get node serial
     let nodes = socket.list_nodes()?;
@@ -216,7 +217,7 @@ fn disconnect_handling() -> Result<()> {
 
     // spawn hub and node
     println!("Spawning hub and node daemons");
-    let (mut child_hub, mut child_node) = utils::spawn_pair(&config, &socket)?;
+    let (mut child_hub, mut child_node) = utils::spawn_pair(&config, &socket, None)?;
     let nodes = socket.list_nodes()?;
     let node_serial = nodes.first().unwrap().serial;
 
@@ -306,18 +307,23 @@ fn disconnect_handling() -> Result<()> {
 // #[test]
 // fn non_serialized_commands() {}
 
-/// Test whether hub detects client disconnect and performs cleanup within `UNIX_KEEPALIVE_TIMEOUT`.
+/// Test whether hub handles client and node timeout properly.
+///
+/// 1. Hub should detect whether client disconnects within 1x `UNIX_KEEPALIVE_INTERVAL` when probing client.
+/// 2. Hub should detect whether node disconnects within 3x `TCP_KEEPALIVE_INTERVAL` when waiting for data.
 #[test]
-fn client_timeout() -> Result<()> {
+fn timeout_handling() -> Result<()> {
     // generate config
     let socket = utils::socket::TempSocket::new()?;
     let (cfg_hub, cfg_nodes) = utils::config::pair(1, false, false, false);
-    let config = utils::config::merge(cfg_hub, cfg_nodes.first().cloned().unwrap());
+    let mut config = utils::config::merge(cfg_hub, cfg_nodes.first().cloned().unwrap());
+    config.hub.disconnect_grace_period = 1;
 
+    // TEST 1: CLIENT TIMEOUT
     // spawn hub only
     println!("Spawning hub daemon");
-    let mut child_hub = utils::spawn_daemon(utils::Daemon::Hub, &config, &socket)?;
-    thread::sleep(Duration::from_millis(10));
+    let mut child_hub = utils::spawn_daemon(utils::Daemon::Hub, &config, &socket, None)?;
+    child_hub.wait_for_hub_up()?;
     let proc_s = utils::get_proc(child_hub.id())?;
     println!("tc = {}, fdc = {}", proc_s.tc, proc_s.fdc);
 
@@ -329,7 +335,8 @@ fn client_timeout() -> Result<()> {
 
     // spawn node, and we check if we receive node update
     println!("Spawning node daemon");
-    let mut child_node = utils::spawn_daemon(utils::Daemon::Node, &config, &socket)?;
+    let mut child_node = utils::spawn_daemon(utils::Daemon::Node, &config, &socket, None)?;
+    child_node.wait_for_node_up()?;
     let (node_serial, data) = rx
         .recv_timeout(CONNECT_TIMEOUT)
         .map_err(|_| anyhow!("client did not receive node update within time limit"))?;
@@ -338,22 +345,36 @@ fn client_timeout() -> Result<()> {
         hub_models::ClientResponse::NodeUpdate { node_serial, data }
     );
 
-    // initiate cleanup
+    // cleanup
     println!("Closing client socket");
     s.shutdown();
-    // killing node triggers `NodeDisconnect` event, which closes client-side socket
+    s.wait();
+    child_hub.wait_for_client_disconnect()?;
+
     println!("Killing node");
     child_node.kill()?;
     child_hub.wait_for_node_down()?;
-    s.wait();
-    // however, hub needs one more KeepAlive cycle to know socket is closed
-    child_hub.wait_for_client_disconnect()?;
 
     utils::assert_proc(child_hub.id(), proc_s)?;
 
+    // TEST 2: NODE TIMEOUT
+    // spawn node with fault
+    println!("Spawning node daemon with fault");
+    let env = HashMap::from([("FAULT_NODE_STALL".to_owned(), "true".to_owned())]);
+    let mut child_node = utils::spawn_daemon(utils::Daemon::Node, &config, &socket, Some(env))?;
+    child_node.wait_for_node_up()?;
+
+    // node should be connected, but does not communicate with hub after handshake
+    let nodes = socket.list_nodes()?;
+    assert!(
+        nodes.len() == 1 && nodes.first().unwrap().connected,
+        "exactly one connected node should be in list: {nodes:?}"
+    );
+    child_hub.wait_for(
+        "Error while handling remote connection",
+        TCP_KEEPALIVE_INTERVAL * 4, // allow one extra keepalive cycle
+        anyhow!("hub did not timeout node within time limit"),
+    )?;
+
     Ok(())
 }
-
-// Test to ensure hub disconnects node when `KeepAlive` times out.
-// #[test]
-// fn node_timeout() {}

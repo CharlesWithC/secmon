@@ -9,6 +9,7 @@
 #![allow(dead_code)] // make linters happy
 
 use anyhow::{Result, anyhow};
+use std::collections::HashMap;
 use std::fmt;
 use std::fs;
 use std::io::{self, Write};
@@ -58,11 +59,12 @@ impl fmt::Display for Daemon {
 /// Returns tuple `(child_hub, child_node)`.
 pub fn spawn_pair(
     config: &secmon::config::Config,
-    unix_socket_path: &TempSocket,
+    socket: &TempSocket,
+    env: Option<HashMap<String, String>>,
 ) -> Result<(DaemonChild, DaemonChild)> {
-    let mut child_hub = spawn_daemon(Daemon::Hub, config, unix_socket_path)?;
+    let mut child_hub = spawn_daemon(Daemon::Hub, config, socket, env.clone())?;
     child_hub.wait_for_hub_up()?;
-    let mut child_node = spawn_daemon(Daemon::Node, config, unix_socket_path)?;
+    let mut child_node = spawn_daemon(Daemon::Node, config, socket, env.clone())?;
     child_node.wait_for_node_up()?;
     Ok((child_hub, child_node))
 }
@@ -73,7 +75,8 @@ pub fn spawn_pair(
 pub fn spawn_daemon(
     daemon: Daemon,
     config: &secmon::config::Config,
-    unix_socket_path: &TempSocket,
+    socket: &TempSocket,
+    env: Option<HashMap<String, String>>,
 ) -> Result<DaemonChild> {
     let config_str = toml::to_string(&config)?;
     let mut config_file = NamedTempFile::new()?;
@@ -81,12 +84,13 @@ pub fn spawn_daemon(
     config_file.flush()?;
 
     let mut cmd = Command::new(env!("CARGO_BIN_EXE_secmon"));
+    cmd.envs(env.unwrap_or_default());
     cmd.args([
         daemon.to_string().as_str(),
         "-c",
         config_file.path().to_str().unwrap(),
         "--unix-socket", // note: this is ignored by node daemon
-        unix_socket_path.get_path().to_str().unwrap(),
+        socket.get_path().to_str().unwrap(),
         "-v",
     ]);
     let mut child = DaemonChild::spawn(&mut cmd)?;

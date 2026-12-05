@@ -26,6 +26,7 @@ fn stress_test() -> Result<()> {
             ..Default::default()
         },
         &socket,
+        None,
     )?;
     child_hub.wait_for_hub_up()?;
     thread::sleep(Duration::from_millis(10));
@@ -43,6 +44,7 @@ fn stress_test() -> Result<()> {
                 ..Default::default()
             },
             &socket,
+            None,
         )?;
         child_nodes.push(child_node);
     }
