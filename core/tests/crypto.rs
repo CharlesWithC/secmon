@@ -29,8 +29,8 @@ fn stress_test() -> Result<()> {
         None,
     )?;
     child_hub.wait_for_hub_up()?;
-    thread::sleep(Duration::from_millis(10));
-    let proc_s = utils::get_proc(child_hub.id())?;
+    thread::sleep(Duration::from_millis(50));
+    let proc_s = utils::proc::get_proc(child_hub.id())?;
     println!("tc = {}, fdc = {}", proc_s.tc, proc_s.fdc);
 
     // spawn nodes
@@ -84,7 +84,7 @@ fn stress_test() -> Result<()> {
     assert!(ok, "all nodes should be disconnected: {nodes:?}");
 
     // wait for client socket to disconnect (so tc/fdc stabilizes)
-    utils::assert_proc(child_hub.id(), proc_s)?;
+    utils::proc::assert_proc(child_hub.id(), proc_s)?;
 
     Ok(())
 }

@@ -142,12 +142,16 @@ pub fn handle_command(
 ) -> Result<()> {
     match command {
         Request::NodeState => {
-            #[cfg(feature = "fault-injection")]
-            crate::fault::get_fault_config!(node_state_delay)
-                .inspect(|delay| thread::sleep(Duration::from_secs(*delay)));
+            let node_state = node_state_mutex.lock().unwrap().clone();
+            let sw_s = sw_s.clone();
+            thread::spawn(move || -> Result<()> {
+                #[cfg(feature = "fault-injection")]
+                crate::fault::get_fault_config!(node_state_delay)
+                    .inspect(|delay| thread::sleep(Duration::from_secs(*delay)));
 
-            let node_state = node_state_mutex.lock().unwrap();
-            sw_s.send(Response::NodeState(node_state.clone()))?;
+                sw_s.send(Response::NodeState(node_state))?;
+                Ok(())
+            });
         }
         &Request::Execute {
             serial,

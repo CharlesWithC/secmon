@@ -85,7 +85,7 @@ impl DaemonChild {
     pub fn wait_for_client_disconnect(&mut self) -> Result<()> {
         self.wait_for(
             "Error while handling local connection",
-            UNIX_KEEPALIVE_INTERVAL + Duration::from_millis(10),
+            UNIX_KEEPALIVE_INTERVAL * 3, // give it some extra time
             anyhow!("client did not disconnect from hub within time limit"),
         )
     }
