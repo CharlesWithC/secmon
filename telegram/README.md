@@ -12,6 +12,6 @@ Configure required `token` and `user_id` in `config.toml`. Optionally, modify en
 
 See `secmon-tg help` for detailed information on using the program.
 
-## Notes
+## Remarks
 
 For obvious reasons, `secmon-tg` must run on the same server and under the same user as `secmon hub`, as they communicate over unix socket.

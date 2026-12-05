@@ -48,7 +48,7 @@ curl -X POST \
 
 See `secmon-http help` for detailed information on using the program.
 
-## Notes
+## Remarks
 
 For obvious reasons, `secmon-http` must run on the same server and under the same user as `secmon hub`, as they communicate over unix socket.
 

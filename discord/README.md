@@ -10,6 +10,6 @@ Configure required `webhook` and optional `message` in `config.toml`.
 
 Then, start the integration with `secmon-dc -c config.toml`.
 
-## Notes
+## Remarks
 
 For obvious reasons, `secmon-dc` must run on the same server and under the same user as `secmon hub`, as they communicate over unix socket.

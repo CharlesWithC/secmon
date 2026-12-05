@@ -49,8 +49,20 @@ For `fault-injection`, fault procedures are hard-coded, and may be enabled via e
 |---|---|---|---|
 | `FAULT_NODE_STATE_DELAY` | `u64` | node | Delays response to `Request::NodeState` by the given duration (in seconds). |
 | `FAULT_NODE_STALL` | `bool` | node | If `true`, hangs node indefinitely after completing handshake with hub. |
+
+## Testing
+
+Integration tests for core protocol design (including fault handling) can be found in [./tests/](./tests/):
+- [comm.rs](./tests/comm.rs) covers client-hub-node communication.
+- [crypto.rs](./tests/crypto.rs) covers secure transport with noise protocol.
+
+Tests may be ran with `cargo test` or `cargo nextest run`.
+
+Random ports and temporary sockets are used to avoid conflicts when running tests in parallel.
+
+Note: The tests utilize [secmon-utils](../utils/README.md) for client-hub socket communication.
   
-## Notes
+## Remarks
 
 `hub` does not monitor its own resources, so a separate `node` should be launched on the same server as `hub`.
 
