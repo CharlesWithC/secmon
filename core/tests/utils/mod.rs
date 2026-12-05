@@ -9,7 +9,6 @@
 #![allow(dead_code)] // make linters happy
 
 use anyhow::{Result, anyhow};
-use secmon::models::packet as packet_models;
 use std::collections::HashMap;
 use std::fmt;
 use std::io::Write;
@@ -30,6 +29,17 @@ pub const LAUNCH_TIMEOUT: Duration = Duration::from_millis(1000); // timeout for
 pub const CONNECT_TIMEOUT: Duration = Duration::from_millis(3000); // timeout for node to connect/reconnect to hub
 pub const NODE_UPDATE_TIMEOUT: Duration = Duration::from_millis(1000); // tiimeout for node to send an update to hub
 pub const DISCONNECT_TIMEOUT: Duration = Duration::from_millis(1000); // timeout for hub to detect that a node disconnected
+
+/// Macro to match pattern and extract values from data.
+#[macro_export]
+macro_rules! match_and_extract {
+    ( $expect:expr, $data:expr, $pattern:pat, $return:expr ) => {
+        match $data {
+            $pattern => Ok($return),
+            _ => Err(anyhow::anyhow!("expected {}, got: {}", $expect, $data)),
+        }
+    };
+}
 
 pub enum Daemon {
     Hub,
@@ -136,16 +146,4 @@ pub fn spawn_daemon(
     )?;
 
     Ok(child)
-}
-
-/// Helper function to check if `response` is a pending `packet_models::Response::ResultStream`.
-pub fn assert_pending_result_stream(resp: packet_models::Response) {
-    if let packet_models::Response::ResultStream { status, .. } = resp {
-        assert!(
-            status == packet_models::ResultStatus::Pending,
-            "should receive pending response from node, got: {resp:?}",
-        );
-    } else {
-        panic!("expected Response::ResultStream, got {resp:?}");
-    }
 }

@@ -1,5 +1,7 @@
 use anyhow::{Result, anyhow};
+use crossbeam_channel::{Receiver, RecvTimeoutError, unbounded};
 use secmon::models::hub::UNIX_KEEPALIVE_INTERVAL;
+use std::sync::{Arc, Mutex};
 use std::thread;
 use std::time::{Duration, Instant};
 
@@ -91,8 +93,8 @@ impl DaemonChild {
     }
 }
 
-/// Wait for `cond(state)` to be satisfied within `timeout` ms,
-/// by polling and calling `upd(state)` every `poll_interval` ms.
+/// Wait for `cond(state)` to be satisfied within `timeout`,
+/// by polling and calling `upd(state)` every `poll_interval`.
 ///
 /// Note: First condition check happens immediately when `wait_cond` is called.
 ///
@@ -120,4 +122,56 @@ where
         upd(&mut state)?;
     }
     Ok((cond(&state), Instant::now() - start_time, state))
+}
+
+/// Wait for `cond(data)` to be satisfied on `data=rx.recv()` within `timeout`.
+/// Data that does not satisfy `cond` is discarded.
+///
+/// If `rx.recv()` produces an error, then return `ok=false` immediately.
+///
+/// Returns tuple `(ok, wait_time, data)`.
+/// - `ok=true` only if `cond` is satisfied within `timeout`.
+/// - `wait_time` is time took before `cond` is satisfied / timeout.
+/// - `data` is the data received that satisfied `cond`, if any.
+pub fn wait_recv<T, F>(
+    rx: Receiver<T>,
+    cond: F,
+    timeout: Duration,
+) -> Result<(bool, Duration, Option<T>)>
+where
+    T: Send + 'static,
+    F: Fn(&T) -> bool + Send + 'static,
+{
+    let start_time = Instant::now();
+    let (outer_tx, outer_rx) = unbounded::<T>();
+    let kill_flag = Arc::new(Mutex::new(false));
+
+    // note: `outer_tx` is moved into thread, so if thread errors, i.e.
+    // original `rx.recv_timeout` fails, then `Disconnected` error will "propagate"
+    let kill_flag_t = kill_flag.clone();
+    thread::spawn(move || -> Result<()> {
+        // note: if `timeout`, then thread may not terminate in time
+        // up to an extra cycle of `timeout` is needed for thread to terminate
+        // this should be fine since `timeout` is low in most tests
+        loop {
+            let data = rx.recv_timeout(timeout)?;
+            if *kill_flag_t.lock().unwrap() {
+                return Ok(());
+            }
+            if cond(&data) {
+                let _ = outer_tx.send(data);
+                return Ok(());
+            }
+        }
+    });
+
+    let result = outer_rx.recv_timeout(timeout);
+    let wait_time = Instant::now() - start_time;
+    *kill_flag.lock().unwrap() = true;
+
+    match result {
+        Ok(data) => Ok((true, wait_time, Some(data))),
+        Err(e @ RecvTimeoutError::Disconnected) => Err(anyhow!(e)),
+        Err(RecvTimeoutError::Timeout) => Ok((false, wait_time, None)),
+    }
 }

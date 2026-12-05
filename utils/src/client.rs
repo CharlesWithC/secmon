@@ -11,19 +11,16 @@ use secmon::models::packet::{Request, Response};
 use secmon::traits::iosered::IOSerialized;
 use secmon::utils::{get_socket_path, is_streaming_response};
 
-#[doc(hidden)]
-#[macro_export]
-macro_rules! __match_response {
+/// Macro to match pattern and extract values from `ClientResponse`.
+macro_rules! match_and_extract {
     ( $action:expr, $response:expr, $pattern:pat, $return:expr ) => {
         match $response {
             $pattern => Ok($return),
-            secmon::models::hub::ClientResponse::NodeNotFound => Err(anyhow::anyhow!(
+            ClientResponse::NodeNotFound => Err(anyhow::anyhow!(
                 "Unable to {}: Node not found (likely pruned after disconnect grace period)",
                 $action
             )),
-            secmon::models::hub::ClientResponse::Error(e) => {
-                Err(anyhow::anyhow!("Unable to {}: {}", $action, e))
-            }
+            ClientResponse::Error(e) => Err(anyhow::anyhow!("Unable to {}: {}", $action, e)),
             _ => Err(anyhow::anyhow!(
                 "Unable to {}: Invalid hub daemon response: {}",
                 $action,
@@ -32,7 +29,6 @@ macro_rules! __match_response {
         }
     };
 }
-pub use __match_response as match_response;
 
 /// Client socket to hub daemon, with built-in mutex to avoid data races.
 pub struct ClientSocket {
@@ -179,14 +175,14 @@ impl ClientSocket {
     /// Returns all nodes connected to hub.
     pub fn list_nodes(&self) -> Result<Vec<Node>> {
         let resp = self.request_blocking(ClientCommand::ListNodes)?;
-        let nodes = match_response!("list nodes", resp, ClientResponse::Nodes(nodes), nodes)?;
+        let nodes = match_and_extract!("list nodes", resp, ClientResponse::Nodes(nodes), nodes)?;
         Ok(nodes)
     }
 
     /// Returns list of nodes identified by `query`.
     pub fn find_nodes(&self, query: String) -> Result<Vec<Node>> {
         let resp = self.request_blocking(ClientCommand::FindNodes { query })?;
-        let nodes = match_response!("find nodes", resp, ClientResponse::Nodes(nodes), nodes)?;
+        let nodes = match_and_extract!("find nodes", resp, ClientResponse::Nodes(nodes), nodes)?;
         Ok(nodes)
     }
 
@@ -255,7 +251,7 @@ impl ClientSocket {
                 continue;
             }
 
-            let response = match_response!(
+            let response = match_and_extract!(
                 "execute",
                 resp,
                 ClientResponse::RawResponse(response),
