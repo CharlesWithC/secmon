@@ -36,7 +36,6 @@ pub fn assert_proc(pid: u32, proc_s: Proc) -> Result<()> {
         Duration::from_millis(10),
     )?;
 
-    println!("tc = {}, fdc = {}", proc.tc, proc.fdc);
     println!(
         "Thread count and open file descriptor count lookup completed in {}ms",
         wait_time.as_millis()

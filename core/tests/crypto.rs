@@ -31,7 +31,6 @@ fn stress_test() -> Result<()> {
     child_hub.wait_for_hub_up()?;
     thread::sleep(Duration::from_millis(50));
     let proc_s = utils::proc::get_proc(child_hub.id())?;
-    println!("tc = {}, fdc = {}", proc_s.tc, proc_s.fdc);
 
     // spawn nodes
     println!("Spawning {NODE_COUNT} node daemons");

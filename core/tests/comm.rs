@@ -6,7 +6,7 @@ use secmon::models::packet::Request::NodeState;
 use secmon_utils::client as client_utils;
 use std::collections::HashMap;
 use std::io::Write;
-use std::time::{Duration, SystemTime};
+use std::time::{Duration, Instant, SystemTime};
 use std::{fs, thread};
 use tempfile::NamedTempFile;
 
@@ -85,7 +85,6 @@ fn sanity_check() -> Result<()> {
     // test with non-default hub config
     // simple replace works a long way
     println!("Restarting hub with non-default config");
-    println!("Hint: disconnect_grade_period=1, assume_hostname_unique=false");
     config.hub.disconnect_grace_period = 1;
     config.hub.assume_hostname_unique = false;
     println!("Killing hub");
@@ -210,20 +209,22 @@ fn command_handling() -> Result<()> {
 
     // test serialized command execution
     println!("Executing command {COUNT_COMMAND_LABEL:?} twice");
+    let st1 = Instant::now();
     let r1 = socket.execute(serial, COUNT_COMMAND_LABEL.to_owned(), None)?;
+    let st2 = Instant::now();
     let r2 = socket.execute(serial, COUNT_COMMAND_LABEL.to_owned(), None)?;
     let resp1 = r1
         .recv_timeout(Duration::from_millis(COUNT_SLEEP_INTERVAL * 2))
         .map_err(|_| {
             anyhow!("client did not receive node response for first command within time limit")
         })?;
-    println!("Got {resp1:?}");
+    println!("Got {resp1:?}  in {}ms", (Instant::now() - st1).as_millis());
     let resp2 = r2
         .recv_timeout(Duration::from_millis(COUNT_SLEEP_INTERVAL * 2))
         .map_err(|_| {
             anyhow!("client did not receive node response for second command within time limit")
         })?;
-    println!("Got {resp2:?}");
+    println!("Got {resp2:?}  in {}ms", (Instant::now() - st2).as_millis());
     utils::assert_pending_result_stream(resp1);
     utils::assert_pending_result_stream(resp2);
 
@@ -234,16 +235,18 @@ fn command_handling() -> Result<()> {
         command: packet_models::Request::NodeState,
         expire_time: None,
     })?; // response will block for 1sec due to fault injection
+    let st = Instant::now();
     let rx = socket.execute(serial, COUNT_COMMAND_LABEL.to_owned(), None)?;
     let resp = rx
         .recv_timeout(Duration::from_millis(COUNT_SLEEP_INTERVAL * 2))
         .map_err(|_| {
             anyhow!("client did not receive node response for serialized command within time limit")
         })?;
-    println!("Got {resp:?}");
+    println!("Got {resp:?} in {}ms", (Instant::now() - st).as_millis());
     utils::assert_pending_result_stream(resp);
 
     // test serialized command should be queued and then expired
+    let st = Instant::now();
     let rx = socket.request(hub_models::ClientCommand::RawCommand {
         node_serial: serial,
         command: packet_models::Request::NodeState,
@@ -261,6 +264,10 @@ fn command_handling() -> Result<()> {
             break;
         }
     }
+    println!(
+        "Got CommandExpired in {}ms",
+        (Instant::now() - st).as_millis()
+    );
 
     Ok(())
 }
@@ -355,6 +362,7 @@ fn disconnect_handling() -> Result<()> {
 
     println!("Killing node");
     child_node.kill()?;
+    let st = Instant::now();
     loop {
         // note: if timeout, then we drained all recv buffer, which means the disconnect response is never sent
         let resp = rx
@@ -364,6 +372,10 @@ fn disconnect_handling() -> Result<()> {
             break;
         }
     }
+    println!(
+        "Got NodeDisconnected in {}ms",
+        (Instant::now() - st).as_millis()
+    );
 
     Ok(())
 }
@@ -387,7 +399,6 @@ fn timeout_handling() -> Result<()> {
     child_hub.wait_for_hub_up()?;
     thread::sleep(Duration::from_millis(50));
     let proc_s = utils::proc::get_proc(child_hub.id())?;
-    println!("tc = {}, fdc = {}", proc_s.tc, proc_s.fdc);
 
     // build socket manually so we can control lifetime
     println!("Subscribing to node update");
@@ -403,7 +414,7 @@ fn timeout_handling() -> Result<()> {
         .recv_timeout(CONNECT_TIMEOUT)
         .map_err(|_| anyhow!("client did not receive node update within time limit"))?;
     println!(
-        "Received {:?}",
+        "Got {:?}",
         hub_models::ClientResponse::NodeUpdate { node_serial, data }
     );
 
@@ -432,11 +443,13 @@ fn timeout_handling() -> Result<()> {
         nodes.len() == 1 && nodes.first().unwrap().connected,
         "exactly one connected node should be in list: {nodes:?}"
     );
+    let st = Instant::now();
     child_hub.wait_for(
         "Error while handling remote connection",
         TCP_KEEPALIVE_INTERVAL * 4, // allow one extra keepalive cycle
         anyhow!("hub did not timeout node within time limit"),
     )?;
+    println!("Node timed out in {}ms", (Instant::now() - st).as_millis());
 
     Ok(())
 }
