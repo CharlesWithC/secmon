@@ -1,3 +1,4 @@
+use std::collections::HashMap;
 use std::{thread, time::Duration};
 
 use anyhow::{Result, anyhow};
@@ -151,6 +152,29 @@ fn node_whitelist() -> Result<()> {
     Ok(())
 }
 
-// Test to ensure hub disconnects if handshake is not completed within `NOISE_HANDSHAKE_TIMEOUT`.
-// #[test]
-// fn handshake_timeout() {}
+/// Test to ensure hub disconnects node if node does not complete handshake within `NOISE_HANDSHAKE_TIMEOUT`.
+#[test]
+fn handshake_timeout() -> Result<()> {
+    // generate config
+    let socket = utils::socket::TempSocket::new()?;
+    let (cfg_hub, cfg_nodes) = utils::config::pair(1, true, true, false);
+
+    // spawn hub
+    println!("Spawning hub daemon");
+    let mut child_hub = utils::spawn_hub(cfg_hub, &socket, None)?;
+    child_hub.wait_for_hub_up()?;
+
+    // spawn node with fault
+    println!("Spawning node daemon with fault");
+    let env = HashMap::from([("FAULT_NODE_SILENCE".to_owned(), "true".to_owned())]);
+    let mut _child_node =
+        utils::spawn_node(cfg_nodes.first().unwrap().clone(), &socket, Some(env))?;
+
+    child_hub.wait_for(
+        "failed to complete noise protocol handshake",
+        secmon::crypto::NOISE_HANDSHAKE_TIMEOUT + Duration::from_millis(500),
+        anyhow!("hub should close connection with node after noise handshake timeout"),
+    )?;
+
+    Ok(())
+}

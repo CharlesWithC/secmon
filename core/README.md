@@ -40,15 +40,16 @@ Details about the implementation can be found in [`crypto.rs`](./src/crypto.rs).
 Features are primarily intended for debugging and testing purposes. The following features are supported:
 
 - `config-serialization`: Implements `Serialize` for configuration structs. Note that re-serialized config may not be the same as original, e.g. empty values are filled with defaults.
-- `frequent-keepalive`: Reduces `KEEPALIVE_INTERVAL` for `TCP` and `UNIX` to 1 second.
+- `frequent-keepalive`: Reduces `KEEPALIVE_INTERVAL` for `TCP` and `UNIX` to 500ms.
 - `fault-injection`: Injects configurable procedures that make the program behave abnormally.
 
 For `fault-injection`, fault procedures are hard-coded, and may be enabled via environment variables:
 
 | Variable | Type | Daemon | Effect |
 |---|---|---|---|
+| `FAULT_NODE_SILENCE` | `bool` | node | Hangs node indefinitely immediately after establishing TCP connection with hub. |
+| `FAULT_NODE_STALL` | `bool` | node | Hangs node indefinitely immediately after completing protocol handshake with hub. |
 | `FAULT_NODE_STATE_DELAY` | `u64` | node | Delays response to `Request::NodeState` by the given duration (in seconds). |
-| `FAULT_NODE_STALL` | `bool` | node | If `true`, hangs node indefinitely after completing handshake with hub. |
 
 ## Testing
 

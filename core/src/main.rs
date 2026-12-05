@@ -153,7 +153,7 @@ fn handle_features() {
     #[cfg(feature = "frequent-keepalive")]
     println!(
         "{}",
-        "WARNING (frequent-keepalive): KEEPALIVE_INTERVAL for TCP and UNIX is reduced to 1 second"
+        "WARNING (frequent-keepalive): KEEPALIVE_INTERVAL for TCP and UNIX is reduced to 500ms"
             .yellow()
             .bold()
     );
@@ -162,10 +162,11 @@ fn handle_features() {
     {
         println!(
             "{}",
-            "WARNING (fault-injection): Unexpected behaviors may occur depending on fault configuration"
+            "WARNING (fault-injection): Fault procedures may be injected; Unexpected behaviors may occur"
                 .yellow()
                 .bold()
         );
+        println!("{}", "FAULT INJECTION CONFIGURATION:".yellow().bold());
         if let Err(e) = fault::parse_fault_config() {
             eprintln!("{e}");
             process::exit(1);

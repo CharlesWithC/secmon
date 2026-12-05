@@ -9,12 +9,12 @@ use std::time::{Duration, SystemTime};
 use crate::utils::get_vec_len;
 
 /// Time between `KeepAlive` messages sent to hub.
-pub const TCP_KEEPALIVE_INTERVAL: Duration =
-    Duration::from_secs(if cfg!(feature = "frequent-keepalive") {
-        1
+pub const TCP_KEEPALIVE_INTERVAL: Duration = //
+    if cfg!(feature = "frequent-keepalive") {
+        Duration::from_millis(500)
     } else {
-        60
-    });
+        Duration::from_secs(60)
+    };
 
 /// Error info for an attribute of node data
 #[derive(Debug, Serialize, Deserialize, Clone, PartialEq)]
