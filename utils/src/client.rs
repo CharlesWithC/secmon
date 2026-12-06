@@ -1,4 +1,4 @@
-use anyhow::{Result, anyhow, bail};
+use anyhow::{Result, bail};
 use crossbeam_channel::{Receiver, unbounded};
 use secmon::models::node::NodeUpdate;
 use std::os::unix::net::UnixStream;
@@ -32,10 +32,8 @@ macro_rules! match_and_extract {
 
 /// Client socket to hub daemon, with built-in mutex to avoid data races.
 pub struct ClientSocket {
-    /// Socket stream. This can be cloned for background requests.
-    stream: Option<UnixStream>,
-    /// Whether stream is locked for read/write.
-    lock: Arc<Mutex<bool>>,
+    /// Socket stream.
+    stream: Arc<Mutex<Option<UnixStream>>>,
     /// Whether socket is pending shutdown (after `.close()` is called).
     shutdown: Arc<Mutex<bool>>,
 }
@@ -52,8 +50,7 @@ impl ClientSocket {
         stream.set_write_timeout(Some(UNIX_KEEPALIVE_INTERVAL * 3))?;
         stream.set_read_timeout(Some(UNIX_KEEPALIVE_INTERVAL * 3))?;
         Ok(ClientSocket {
-            stream: Some(stream),
-            lock: Arc::new(Mutex::new(false)),
+            stream: Arc::new(Mutex::new(Some(stream))),
             shutdown: Arc::new(Mutex::new(false)),
         })
     }
@@ -65,54 +62,45 @@ impl ClientSocket {
     /// Call `.wait()` to wait for shutdown to complete.
     pub fn shutdown(&mut self) {
         *self.shutdown.lock().unwrap() = true;
-        self.stream = None; // drop root stream
     }
 
-    /// Wait for last request to complete.
+    /// Wait for last request to complete and drop socket stream.
     pub fn wait(&self) {
-        drop(self.lock.lock().unwrap());
+        *self.stream.lock().unwrap() = None;
     }
 
     /// Sends `command` to hub in thread w/o blocking. Response streaming is supported.
     ///
     /// Returns `Receiver<ClientResponse>` that yields response until request is completed.
     ///
-    /// If an error occurs while reading from socket stream, then response stops early without warning.
-    /// Thus, response consumer should check validity and completeness of the response.
+    /// If an error occurs while reading from stream, then channel is closed without warning.
+    ///
+    /// To ensure data integrity, sender errors are ignored while relaying response. The socket
+    /// stream is locked until hub completes the request. Use `.shutdown()` to close the socket.
     ///
     /// Note: When calling this method directly, `KeepAlive` responses shall be ignored.
-    ///
-    /// Note: If `Receiver` is dropped when there is a streamed response (`NodeUpdate` or `RawResponse`),
-    /// then socket is closed after next response from hub (may be `KeepAlive`).
-    ///
-    /// Note: This locks internal mutex on socket, so no requests can be processed simultaneously.
     pub fn request(&self, command: ClientCommand) -> Result<Receiver<ClientResponse>> {
         let (tx, rx) = unbounded::<ClientResponse>();
 
-        if *self.shutdown.lock().unwrap() {
-            bail!("Request rejected: Socket pending shutdown");
-        }
-
-        *self.lock.lock().unwrap() = true;
-
-        let lock_t = self.lock.clone();
-        let shutdown_t = self.shutdown.clone();
-        let mut stream = self
-            .stream
-            .as_ref()
-            .ok_or_else(|| anyhow!("Request rejected: Socket is closed"))?
-            .try_clone()?;
+        let stream = self.stream.clone();
+        let shutdown = self.shutdown.clone();
         thread::spawn(move || -> Result<()> {
-            stream.write(&command)?;
+            let stream = stream.lock().unwrap();
+            let Some(mut stream) = stream.as_ref() else {
+                bail!("Request aborted: Socket is closed");
+            };
 
-            let unlock = || *lock_t.lock().unwrap() = false;
+            if *shutdown.lock().unwrap() {
+                bail!("Request aborted: Socket pending shutdown");
+            }
+
+            stream.write(&command)?;
 
             loop {
                 // note: we will receive a message at least every UNIX_KEEPALIVE_INTERVAL
-                let resp = stream.read::<ClientResponse>().inspect_err(|_| unlock())?;
+                let resp = stream.read::<ClientResponse>()?;
 
-                if *shutdown_t.lock().unwrap() {
-                    unlock();
+                if *shutdown.lock().unwrap() {
                     bail!("Request aborted: Socket pending shutdown");
                 }
 
@@ -127,7 +115,6 @@ impl ClientSocket {
                 let _ = tx.send(resp);
 
                 if !is_streaming {
-                    unlock();
                     return Ok(());
                 };
             }
