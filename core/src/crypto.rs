@@ -2,7 +2,7 @@ use base64::{Engine, engine::general_purpose::STANDARD as BASE64};
 use serde::{Deserialize, Deserializer, Serialize, Serializer, de::DeserializeOwned};
 use snow::StatelessTransportState;
 use std::fmt;
-use std::io;
+use std::io::{self, Read, Write};
 use std::sync::{Arc, Mutex};
 use std::time::Duration;
 
@@ -28,11 +28,16 @@ pub const NOISE_TAGLEN: usize = 16;
 pub const NOISE_HANDSHAKE_MAXLEN: usize = 64;
 /// Maximum handshake time.
 pub const NOISE_HANDSHAKE_TIMEOUT: Duration = Duration::from_secs(3);
+/// Size of plaintext message header: `NUM CHUNKS` (4 bytes) | `LAST CHUNK SIZE` (4 bytes)
+pub const NOISE_HEADER_PT_SIZE: usize = 8;
+/// Size of ciphertext message header.
+pub const NOISE_HEADER_CT_SIZE: usize = NOISE_HEADER_PT_SIZE + NOISE_TAGLEN;
 /// Plain text data chunk size for noise protocol.
 pub const NOISE_CHUNK_SIZE: usize = NOISE_MAXLEN - NOISE_TAGLEN;
 /// Maximum number of chunks allowed for each message.
 ///
-/// Note: There is no theoretical limit; 1024 gives max 67,091,456 bytes of plaintext data.
+/// Note: Theoretical limit is 2^32 chunks (bound by `NUM CHUNKS` in header);
+/// 1024 chunks gives max 67,091,456 bytes of plaintext data.
 pub const NOISE_MAX_CHUNK: usize = 1024;
 
 /// Helper function to map `snow` error to `std::io` error.
@@ -86,7 +91,7 @@ impl<S: IOSerialized + TryClone> TryClone for NoisyStream<S> {
 ///
 /// Data is chunked to fit in noise protocol messages. Number of chunks is
 /// transmitted first, followed by encrypted data chunk by chunk.
-impl<S: IOSerialized> IOSerialized for NoisyStream<S> {
+impl<S: Read + Write> IOSerialized for NoisyStream<S> {
     fn write<T: Serialize>(&mut self, data: &T) -> io::Result<()> {
         let Some(noise) = self.noise.as_mut() else {
             return IOSerialized::write(&mut self.stream, data);
@@ -94,30 +99,51 @@ impl<S: IOSerialized> IOSerialized for NoisyStream<S> {
 
         let mut tx = noise.tx.lock().unwrap();
 
-        let mut buf = [0u8; NOISE_MAXLEN];
+        let mut buf = [0u8; NOISE_HEADER_CT_SIZE + NOISE_MAXLEN];
         let encoded = postcard::to_stdvec(data).expect("data should be serializable");
 
         let n_chunks = encoded.len().div_ceil(NOISE_CHUNK_SIZE);
+        let last_chunk_pt_size = encoded
+            .len()
+            .saturating_sub(n_chunks.saturating_sub(1) * NOISE_CHUNK_SIZE);
+        let mut chunk_iter = encoded.chunks(NOISE_CHUNK_SIZE);
         assert!(
             n_chunks <= NOISE_MAX_CHUNK,
             "serialized data should be smaller than {} bytes",
             NOISE_CHUNK_SIZE * NOISE_MAX_CHUNK
         );
 
+        // header for number of chunks
+        let header = (((n_chunks as u64) << 32) + (last_chunk_pt_size as u64)).to_be_bytes();
         let n = noise
             .state
-            .write_message(*tx, &(n_chunks as u32).to_be_bytes(), &mut buf)
+            .write_message(*tx, &header, &mut buf)
             .map_err(noise_err)?;
         *tx += 1;
-        self.stream.write(&buf[..n].to_vec())?;
+        assert!(
+            n == NOISE_HEADER_CT_SIZE,
+            "header cipher text should be {NOISE_HEADER_CT_SIZE} bytes, got: {n} bytes"
+        );
+        // payload for chunk 1
+        let n = noise
+            .state
+            .write_message(
+                *tx,
+                chunk_iter.next().unwrap_or_default(),
+                &mut buf[NOISE_HEADER_CT_SIZE..],
+            )
+            .map_err(noise_err)?;
+        *tx += 1;
+        self.stream.write_all(&buf[..NOISE_HEADER_CT_SIZE + n])?;
 
-        for chunk in encoded.chunks(NOISE_CHUNK_SIZE) {
+        // chunk 2 onwards
+        for chunk in chunk_iter {
             let n = noise
                 .state
                 .write_message(*tx, chunk, &mut buf)
                 .map_err(noise_err)?;
             *tx += 1;
-            self.stream.write(&buf[..n].to_vec())?;
+            self.stream.write_all(&buf[..n])?;
         }
 
         Ok(())
@@ -134,20 +160,19 @@ impl<S: IOSerialized> IOSerialized for NoisyStream<S> {
 
         let mut rx = noise.rx.lock().unwrap();
 
-        let mut buf_pt = [0u8; NOISE_MAXLEN];
         let mut encoded: Vec<u8> = Vec::new();
 
-        let buf = self.stream.read_upto::<Vec<u8>>(NOISE_MAXLEN)?;
-        let n = noise
+        // read and decrypt header for number of chunks
+        let mut buf_ct = [0u8; NOISE_HEADER_CT_SIZE];
+        let mut buf_pt = [0u8; NOISE_HEADER_PT_SIZE];
+        self.stream.read_exact(&mut buf_ct)?;
+        noise
             .state
-            .read_message(*rx, buf.as_slice(), &mut buf_pt)
+            .read_message(*rx, &buf_ct, &mut buf_pt)
             .map_err(noise_err)?;
         *rx += 1;
-        let n_chunks = u32::from_be_bytes(
-            buf_pt[..n]
-                .try_into()
-                .map_err(|e| io::Error::new(io::ErrorKind::InvalidData, e))?,
-        ) as usize;
+        let n_chunks = u32::from_be_bytes(buf_pt[..4].try_into().unwrap()) as usize;
+        let last_chunk_pt_size = u32::from_be_bytes(buf_pt[4..].try_into().unwrap()) as usize;
         if n_chunks > NOISE_MAX_CHUNK {
             return Err(io::Error::new(
                 io::ErrorKind::FileTooLarge,
@@ -167,11 +192,21 @@ impl<S: IOSerialized> IOSerialized for NoisyStream<S> {
             ));
         }
 
-        for _ in 1..=n_chunks {
-            let buf = self.stream.read_upto::<Vec<u8>>(NOISE_MAXLEN)?;
+        // read and decrypt chunks
+        for i in 1..=n_chunks {
+            let chunk_size = if i == n_chunks {
+                last_chunk_pt_size
+            } else {
+                NOISE_CHUNK_SIZE
+            };
+
+            let mut buf_ct = vec![0u8; chunk_size + NOISE_TAGLEN];
+            let mut buf_pt = vec![0u8; chunk_size];
+
+            self.stream.read_exact(&mut buf_ct)?;
             let n = noise
                 .state
-                .read_message(*rx, buf.as_slice(), &mut buf_pt)
+                .read_message(*rx, &buf_ct, &mut buf_pt)
                 .map_err(noise_err)?;
             *rx += 1;
             encoded.extend_from_slice(&buf_pt[..n]);
