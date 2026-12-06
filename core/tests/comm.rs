@@ -133,6 +133,56 @@ fn sanity_check() -> Result<()> {
     Ok(())
 }
 
+/// Test whether `iosered` and `crypto` frames large messages properly.
+///
+/// This is done by executing a command with large a single-line output.
+#[test]
+fn network_framing() -> Result<()> {
+    const COMMAND_LABEL: &str = "count";
+    const COUNT_TO: usize = 500000;
+    let mut script_file = NamedTempFile::new()?;
+    write!(script_file, "seq -s ';' 1 {COUNT_TO}")?;
+
+    for noise in [false, true] {
+        println!("Testing with noise={noise}");
+
+        // generate config
+        let socket = utils::socket::TempSocket::new()?;
+        let (cfg_hub, cfg_nodes) = utils::config::pair(1, noise, noise, noise);
+        let mut config = utils::config::merge(cfg_hub, cfg_nodes.first().cloned().unwrap());
+        config.node.command_allowlist.insert(
+            COMMAND_LABEL.to_owned(),
+            format!("bash {}", script_file.path().to_str().unwrap()),
+        );
+
+        // spawn hub and node
+        println!("Spawning hub and node daemons");
+        let (mut _child_hub, mut _child_node) = utils::spawn_pair(&config, &socket, None)?;
+
+        // get node serial
+        let nodes = socket.list_nodes()?;
+        let serial = nodes.first().expect("node should be connected").serial;
+
+        // execute command
+        println!("Executing command {COMMAND_LABEL:?} (large single-line output)");
+        let resp = socket.execute_blocking(serial, COMMAND_LABEL.to_owned(), None)?;
+        let (status, output) = match_and_extract!(
+            "Response::Result",
+            resp,
+            packet_models::Response::Result { status, output, .. },
+            (status, output)
+        )?;
+        assert!(
+            status == packet_models::ResultStatus::Success
+                && output.find(&format!(";{COUNT_TO}")).is_some(),
+            "command execution should succeed with expected string in output"
+        );
+        println!("Got expected output");
+    }
+
+    Ok(())
+}
+
 /// Test whether node handles command execution properly.
 ///
 /// 1. Check if node accepts whitelisted commands, and rejects non-whitelisted commands.
