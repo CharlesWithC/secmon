@@ -1,6 +1,7 @@
 use anyhow::{Result, anyhow, bail};
 use crossbeam_channel::{Receiver, Sender, bounded, unbounded};
 use std::collections::HashMap;
+use std::io::{Read, Write};
 use std::net::{Shutdown, SocketAddr, TcpListener, TcpStream};
 use std::sync::{Arc, Condvar, Mutex};
 use std::thread;
@@ -161,7 +162,7 @@ fn handle_stream_close(serial: u32, hub_state: &HubStateMutex) {
 /// Main thread function for a single remote node connection.
 ///
 /// This is a blocking function and does not exit unless interrupted.
-fn thread_main(stream: TcpStream, hub_state: &HubStateMutex) -> Result<()> {
+fn thread_main(mut stream: TcpStream, hub_state: &HubStateMutex) -> Result<()> {
     let serial;
     let cmd_receiver;
     let address = stream.peer_addr().unwrap();
@@ -173,28 +174,20 @@ fn thread_main(stream: TcpStream, hub_state: &HubStateMutex) -> Result<()> {
     //      this prevents a connection from hanging forever if node dies
     stream.set_write_timeout(Some(TCP_KEEPALIVE_INTERVAL * 3))?;
     stream.set_read_timeout(Some(TCP_KEEPALIVE_INTERVAL * 3))?;
-
     stream.set_nodelay(true)?;
-
-    // wrap stream
-    // note: encryption is disabled during handshake as `noise=None`
-    let mut stream = NoisyStream {
-        stream,
-        noise: None,
-    };
-    let mut wanted_hostname: Option<String> = None; // for `use_whitelist`
 
     // noise protocol handshake
     let noise_config = &get_config!(hub).noise;
+    let mut noise = None;
+    let mut wanted_hostname: Option<String> = None; // for `whitelist`
     if noise_config.enable {
-        let mut noise = snow::Builder::new(NOISE_PATTERN.parse()?)
+        let mut hs = snow::Builder::new(NOISE_PATTERN.parse()?)
             .local_private_key(noise_config.private_key.as_ref())?
             .psk(0, &noise_config.preshared_key.into())?
             .build_responder()?;
-        let mut ct = [0u8; NOISE_MAXLEN]; // buffer for encrypted handshake data
-        let mut pt = [0u8; NOISE_MAXLEN]; // empty buffer to make noise happy
+        let mut buf_noise = [0u8; NOISE_MAXLEN];
 
-        let killer = stream.stream.try_clone()?;
+        let killer = stream.try_clone()?;
         let (watchdog_tx, watchdog_rx) = bounded::<()>(1);
         watchdog(
             watchdog_rx,
@@ -211,25 +204,27 @@ fn thread_main(stream: TcpStream, hub_state: &HubStateMutex) -> Result<()> {
         );
 
         // <- e, es
-        let buf = stream.read_upto::<Vec<u8>>(49)?;
-        noise.read_message(buf.as_slice(), &mut pt)?;
+        let mut buf = [0u8; 48];
+        stream.read_exact(&mut buf)?;
+        hs.read_message(&buf, &mut buf_noise)?;
         // -> e, ee
-        let n = noise.write_message(&[], &mut ct)?;
-        stream.write(&ct[..n].to_vec())?;
+        let n = hs.write_message(&[], &mut buf_noise)?;
+        assert!(n == 48, "second handshake message should be 48 bytes long");
+        stream.write_all(&buf_noise[..n])?;
         // <- s, se
-        let buf = stream.read_upto::<Vec<u8>>(65)?;
-        noise.read_message(buf.as_slice(), &mut pt)?;
+        let mut buf = [0u8; 64];
+        stream.read_exact(&mut buf)?;
+        hs.read_message(&buf, &mut buf_noise)?;
 
         watchdog_tx.send(())?; // send watchdog signal once handshake is done
 
-        if !noise.is_handshake_finished() {
+        if !hs.is_handshake_finished() {
             bail!("Failed to complete noise protocol handshake");
         }
 
         if noise_config.use_whitelist {
             let node_pubkey = Key::from(
-                noise
-                    .get_remote_static()
+                hs.get_remote_static()
                     .ok_or(anyhow::anyhow!("Failed to extract node public key"))?
                     .to_vec(),
             );
@@ -242,12 +237,15 @@ fn thread_main(stream: TcpStream, hub_state: &HubStateMutex) -> Result<()> {
             );
         }
 
-        stream.noise = Some(Arc::new(NoiseShared {
-            state: noise.into_stateless_transport_mode()?,
+        noise = Some(Arc::new(NoiseShared {
+            state: hs.into_stateless_transport_mode()?,
             tx: Mutex::new(0),
             rx: Mutex::new(0),
         }));
     }
+
+    // wrap stream in `NoisyStream` with optional encryption
+    let mut stream = NoisyStream { stream, noise };
 
     // receive hostname on connect
     if let Response::Connect {
