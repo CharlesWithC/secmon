@@ -29,7 +29,6 @@ chrono = "0.4.44"
 colored = "3.1.1"
 const_format = "0.2.37"
 crossbeam-channel = "0.5.15"
-divan = "0.1.21"
 gethostname = "1.1.0"
 getrandom = "0.4.3"
 libc = "0.2.186"
@@ -45,6 +44,7 @@ wait-timeout = "0.2.1"
 [dev-dependencies]
 cargo-husky = { version = "1", features = ["user-hooks"] }
 delegate = "0.13.5"
+divan = "0.1.21"
 portpicker = "0.1.1"
 rand = "0.10.4"
 secmon = { path = ".", features = ["config-serialization", "frequent-keepalive", "fault-injection"] }

@@ -24,8 +24,6 @@ pub const NOISE_KEYLEN: usize = 32;
 pub const NOISE_MAXLEN: usize = 65535;
 /// Tag length for noise protocol (with ChaChaPoly).
 pub const NOISE_TAGLEN: usize = 16;
-/// Maximum handshake message length for XK handshake.
-pub const NOISE_HANDSHAKE_MAXLEN: usize = 64;
 /// Maximum handshake time.
 pub const NOISE_HANDSHAKE_TIMEOUT: Duration = Duration::from_secs(3);
 /// Size of plaintext message header: `NUM CHUNKS` (4 bytes) | `LAST CHUNK SIZE` (4 bytes)
@@ -155,7 +153,7 @@ impl<S: Read + Write> IOSerialized for NoisyStream<S> {
 
     fn read_upto<T: DeserializeOwned>(&mut self, limit: usize) -> io::Result<T> {
         let Some(noise) = self.noise.as_mut() else {
-            return IOSerialized::read::<T>(&mut self.stream);
+            return IOSerialized::read_upto::<T>(&mut self.stream, limit);
         };
 
         let mut rx = noise.rx.lock().unwrap();

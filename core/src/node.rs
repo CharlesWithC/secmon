@@ -9,8 +9,7 @@ mod data;
 mod handler;
 use secmon::config::{CONFIG, NodeConfig, NodeResource, get_config};
 use secmon::crypto::{
-    NOISE_HANDSHAKE_MAXLEN, NOISE_HANDSHAKE_TIMEOUT, NOISE_MAXLEN, NOISE_PATTERN, NoiseShared,
-    NoisyStream,
+    NOISE_HANDSHAKE_TIMEOUT, NOISE_MAXLEN, NOISE_PATTERN, NoiseShared, NoisyStream,
 };
 use secmon::models::node::{NodeDataError, NodeState, TCP_KEEPALIVE_INTERVAL};
 use secmon::models::packet::{Request, Response};
@@ -44,8 +43,8 @@ pub fn main() -> Result<()> {
             if let Some(true) = crate::fault::get_fault_config!(node_stall) {
                 // need to write some junk to hub, because o/w hub kills by keepalive
                 let mut stream = stream.try_clone()?;
-                let _ = std::io::Write::write(&mut stream, &0x7FFFu32.to_be_bytes());
-                for _ in 0..0x7FFFFu32 {
+                let _ = std::io::Write::write(&mut stream, &48u32.to_be_bytes());
+                for _ in 0..48 {
                     let _ = std::io::Write::write(&mut stream, &[0u8]);
                     thread::sleep(TCP_KEEPALIVE_INTERVAL * 2);
                 }
@@ -89,7 +88,7 @@ pub fn main() -> Result<()> {
                 let n = noise.write_message(&[], &mut ct)?;
                 stream.write(&ct[..n].to_vec())?;
                 // <- e, ee
-                let buf = stream.read_upto::<Vec<u8>>(NOISE_HANDSHAKE_MAXLEN)?;
+                let buf = stream.read_upto::<Vec<u8>>(49)?;
                 noise.read_message(buf.as_slice(), &mut pt)?;
                 // -> s, ee
                 let n = noise.write_message(&[], &mut ct)?;

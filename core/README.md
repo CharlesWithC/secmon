@@ -47,7 +47,7 @@ For `fault-injection`, fault procedures are hard-coded, and may be enabled via e
 
 | Variable | Type | Daemon | Effect |
 |---|---|---|---|
-| `FAULT_NODE_STALL` | `bool` | node | Makes node send `0x7FFF` bytes of `0u8` every `TCP_KEEPALIVE_INTERVAL * 2` after establishing TCP connection with hub. |
+| `FAULT_NODE_STALL` | `bool` | node | Makes node send `48` bytes of `0u8` at `TCP_KEEPALIVE_INTERVAL * 2 / byte` rate after establishing TCP connection with hub. |
 | `FAULT_NODE_SILENCE` | `bool` | node | Hangs node indefinitely immediately after completing protocol handshake with hub. |
 | `FAULT_NODE_STATE_DELAY` | `u64` | node | Delays response to `Request::NodeState` by the given duration (in seconds). |
 

@@ -8,8 +8,7 @@ use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
 
 use secmon::config::{CONFIG, get_config};
 use secmon::crypto::{
-    Key, NOISE_HANDSHAKE_MAXLEN, NOISE_HANDSHAKE_TIMEOUT, NOISE_MAXLEN, NOISE_PATTERN, NoiseShared,
-    NoisyStream,
+    Key, NOISE_HANDSHAKE_TIMEOUT, NOISE_MAXLEN, NOISE_PATTERN, NoiseShared, NoisyStream,
 };
 use secmon::models::hub::{ChannelPacket, CleanupStateMutex, HubStateMutex, Node};
 use secmon::models::node::{NodeDataError, NodeEvent, NodeUpdate, TCP_KEEPALIVE_INTERVAL};
@@ -212,13 +211,13 @@ fn thread_main(stream: TcpStream, hub_state: &HubStateMutex) -> Result<()> {
         );
 
         // <- e, es
-        let buf = stream.read_upto::<Vec<u8>>(NOISE_HANDSHAKE_MAXLEN)?;
+        let buf = stream.read_upto::<Vec<u8>>(49)?;
         noise.read_message(buf.as_slice(), &mut pt)?;
         // -> e, ee
         let n = noise.write_message(&[], &mut ct)?;
         stream.write(&ct[..n].to_vec())?;
         // <- s, se
-        let buf = stream.read_upto::<Vec<u8>>(NOISE_HANDSHAKE_MAXLEN)?;
+        let buf = stream.read_upto::<Vec<u8>>(65)?;
         noise.read_message(buf.as_slice(), &mut pt)?;
 
         watchdog_tx.send(())?; // send watchdog signal once handshake is done
