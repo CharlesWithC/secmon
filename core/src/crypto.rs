@@ -177,7 +177,7 @@ impl<S: Read + Write> IOSerialized for NoisyStream<S> {
                 format!("data contains {n_chunks} chunks, but limit is {NOISE_MAX_CHUNK} chunks"),
             ));
         }
-        if n_chunks * NOISE_CHUNK_SIZE > limit {
+        if (n_chunks - 1) * NOISE_CHUNK_SIZE + last_chunk_pt_size > limit {
             // note: when calling `read_upto` directly,
             // limit should be a tighter bound than `NOISE_MAX_CHUNK * NOISE_CHUNK_SIZE`
             return Err(std::io::Error::new(
