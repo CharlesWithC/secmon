@@ -176,7 +176,7 @@ pub struct NodeConfig {
     ///
     /// Label should not start with '-' to avoid conflicting with command line arguments.
     ///
-    /// Command output should be smaller than 63.98MB, otherwise transmitting the result might cause a panic.
+    /// Command output should be smaller than 3.99GB, otherwise transmitting the result might cause a panic.
     /// This is only applicable to non-streamed output, and the size is set by `NOISE_MAX_CHUNK` in `crypto.rs`.
     #[serde(deserialize_with = "de_hashmap_key_no_leading_dash")]
     pub command_allowlist: HashMap<String, String>,

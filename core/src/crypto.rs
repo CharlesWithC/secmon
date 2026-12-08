@@ -26,17 +26,16 @@ pub const NOISE_MAXLEN: usize = 65535;
 pub const NOISE_TAGLEN: usize = 16;
 /// Maximum handshake time.
 pub const NOISE_HANDSHAKE_TIMEOUT: Duration = Duration::from_secs(3);
-/// Size of plaintext message header: `NUM CHUNKS` (4 bytes) | `LAST CHUNK SIZE` (4 bytes)
-pub const NOISE_HEADER_PT_SIZE: usize = 8;
+/// Size of plaintext message header: `NUM CHUNKS` (2 bytes) | `LAST CHUNK SIZE` (2 bytes)
+pub const NOISE_HEADER_PT_SIZE: usize = 4;
 /// Size of ciphertext message header.
 pub const NOISE_HEADER_CT_SIZE: usize = NOISE_HEADER_PT_SIZE + NOISE_TAGLEN;
 /// Plain text data chunk size for noise protocol.
 pub const NOISE_CHUNK_SIZE: usize = NOISE_MAXLEN - NOISE_TAGLEN;
-/// Maximum number of chunks allowed for each message.
+/// Maximum number of chunks for each message (bound by 2-byte `NUM CHUNKS` header).
 ///
-/// Note: Theoretical limit is 2^32 chunks (bound by `NUM CHUNKS` in header);
-/// 1024 chunks gives max 67,091,456 bytes of plaintext data.
-pub const NOISE_MAX_CHUNK: usize = 1024;
+/// This gives maximum message length: `NOISE_MAX_CHUNK` * `NOISE_CHUNK_SIZE` ~= 3.99GB
+pub const NOISE_MAX_CHUNK: usize = 0xFFFF;
 
 /// Helper function to map `snow` error to `std::io` error.
 fn noise_err(e: snow::Error) -> io::Error {
@@ -112,7 +111,7 @@ impl<S: Read + Write> IOSerialized for NoisyStream<S> {
         );
 
         // header for number of chunks
-        let header = (((n_chunks as u64) << 32) + (last_chunk_pt_size as u64)).to_be_bytes();
+        let header = (((n_chunks as u32) << 16) + (last_chunk_pt_size as u32)).to_be_bytes();
         let n = noise
             .state
             .write_message(*tx, &header, &mut buf)
@@ -169,8 +168,8 @@ impl<S: Read + Write> IOSerialized for NoisyStream<S> {
             .read_message(*rx, &buf_ct, &mut buf_pt)
             .map_err(noise_err)?;
         *rx += 1;
-        let n_chunks = u32::from_be_bytes(buf_pt[..4].try_into().unwrap()) as usize;
-        let last_chunk_pt_size = u32::from_be_bytes(buf_pt[4..].try_into().unwrap()) as usize;
+        let n_chunks = u16::from_be_bytes(buf_pt[..2].try_into().unwrap()) as usize;
+        let last_chunk_pt_size = u16::from_be_bytes(buf_pt[2..].try_into().unwrap()) as usize;
         if n_chunks > NOISE_MAX_CHUNK {
             return Err(io::Error::new(
                 io::ErrorKind::FileTooLarge,
