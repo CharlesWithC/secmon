@@ -10,7 +10,7 @@ use std::str::FromStr;
 use std::sync::OnceLock;
 use std::time::Duration;
 use std::{env, process, thread};
-use users::get_current_uid;
+use uzers::get_current_uid;
 
 use crate::config::{ClientConfig, NodeOrderKey};
 use crate::crypto::{Key, NOISE_KEYLEN, NOISE_PATTERN};
