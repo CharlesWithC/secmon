@@ -83,7 +83,6 @@ fn sanity_check() -> Result<()> {
     assert_one_node(true)?;
 
     // test with non-default hub config
-    // simple replace works a long way
     println!("Restarting hub with non-default config");
     config.hub.disconnect_grace_period = 1;
     config.hub.assume_hostname_unique = false;
@@ -93,6 +92,11 @@ fn sanity_check() -> Result<()> {
     let mut child_hub = utils::spawn_daemon(utils::Daemon::Hub, &config, &socket, None)?;
     child_hub.wait_for_hub_up()?;
     child_node.wait_for_node_up()?;
+    child_hub.wait_for(
+        "reconnected and was assigned serial",
+        CONNECT_TIMEOUT,
+        anyhow!("hub should detect node reconnect flag"),
+    )?;
     assert_one_node(true)?;
 
     // test node disconnect and reconnect

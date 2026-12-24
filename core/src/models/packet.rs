@@ -51,14 +51,13 @@ pub enum Response {
     /// `KeepAlive` acknowledgement
     KeepAlive,
 
-    /// Connection successful
-    ///
-    /// This response is only sent once on connection establishment.
+    /// Connection establishment
     ///
     /// If a node should update its hostname or group, it shall reconnect with new identity.
     Connect {
         hostname: String,
         group: Option<String>,
+        reconnect: bool,
     },
 
     /// Full node state of all stored data, in response to `Request::NodeState`.
@@ -132,9 +131,13 @@ impl fmt::Display for Response {
     fn fmt(&self, f: &mut fmt::Formatter) -> fmt::Result {
         match self {
             Self::KeepAlive => write!(f, "Response::KeepAlive"),
-            Self::Connect { hostname, group } => write!(
+            Self::Connect {
+                hostname,
+                group,
+                reconnect,
+            } => write!(
                 f,
-                "Response::Connect(hostname={hostname:?}, group={group:?})"
+                "Response::Connect(hostname={hostname:?}, group={group:?}, reconnect={reconnect})"
             ),
             Self::NodeState(node_state) => write!(f, "Response::{node_state}",),
             Self::NodeUpdate(update) => write!(f, "Response::{update}",),

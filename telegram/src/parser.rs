@@ -75,9 +75,13 @@ pub fn parse_node_update(node: &Node, data: &NodeUpdate) -> Option<String> {
 
     if let Some(ref event) = data.event {
         match event {
-            NodeEvent::Connect(_) => {
+            NodeEvent::Connect { reconnect, .. } => {
                 ok = true;
-                result += "Node connected.\n";
+                if !reconnect {
+                    result += "Node connected.\n";
+                } else {
+                    result += "Node reconnected.\n";
+                }
             }
             NodeEvent::Disconnect => {
                 ok = true;

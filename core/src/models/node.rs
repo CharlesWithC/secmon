@@ -67,7 +67,7 @@ impl fmt::Display for NodeState {
 #[derive(Debug, Serialize, Deserialize, Clone, PartialEq)]
 pub enum NodeEvent {
     /// Node connected
-    Connect(String),
+    Connect { hostname: String, reconnect: bool },
     /// Node sent a `KeepAlive` message
     KeepAlive,
     /// Node disconnected
@@ -77,7 +77,10 @@ pub enum NodeEvent {
 impl fmt::Display for NodeEvent {
     fn fmt(&self, f: &mut fmt::Formatter) -> fmt::Result {
         match self {
-            Self::Connect(hostname) => write!(f, "Connect(hostname={hostname:?})"),
+            Self::Connect {
+                hostname,
+                reconnect,
+            } => write!(f, "Connect(hostname={hostname:?}, reconnect={reconnect})"),
             Self::KeepAlive => write!(f, "KeepAlive"),
             Self::Disconnect => write!(f, "Disconnect"),
         }

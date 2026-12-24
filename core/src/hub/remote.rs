@@ -131,7 +131,7 @@ fn update_hub_state(
 
         if let Some(event) = data.event {
             match event {
-                NodeEvent::Connect(_) | NodeEvent::Disconnect => {} // should not occur
+                NodeEvent::Connect { .. } | NodeEvent::Disconnect => {} // should not occur
                 NodeEvent::KeepAlive => {
                     node.last_keepalive = SystemTime::now();
                 }
@@ -163,18 +163,14 @@ fn handle_stream_close(serial: u32, hub_state: &HubStateMutex) {
 ///
 /// This is a blocking function and does not exit unless interrupted.
 fn thread_main(mut stream: TcpStream, hub_state: &HubStateMutex) -> Result<()> {
-    let serial;
-    let cmd_receiver;
     let address = stream.peer_addr().unwrap();
-    let hostname;
-    let group;
+    stream.set_nodelay(true)?;
 
     // set timeout to 3 keepalives
     // i.e. if we miss 3 consecutive keepalives, we kill the connection
     //      this prevents a connection from hanging forever if node dies
     stream.set_write_timeout(Some(TCP_KEEPALIVE_INTERVAL * 3))?;
     stream.set_read_timeout(Some(TCP_KEEPALIVE_INTERVAL * 3))?;
-    stream.set_nodelay(true)?;
 
     // noise protocol handshake
     let noise_config = &get_config!(hub).noise;
@@ -244,46 +240,49 @@ fn thread_main(mut stream: TcpStream, hub_state: &HubStateMutex) -> Result<()> {
         }));
     }
 
-    // wrap stream in `NoisyStream` with optional encryption
     let mut stream = NoisyStream { stream, noise };
 
-    // receive hostname on connect
-    if let Response::Connect {
-        hostname: node_hostname,
-        group: node_group,
+    // secmon handshake
+    let Response::Connect {
+        hostname,
+        group,
+        reconnect,
     } = stream.read::<Response>()?
+    else {
+        bail!("Failed to complete secmon handshake: missing Response::Connect");
+    };
+
+    if let Some(wanted) = wanted_hostname
+        && wanted != hostname
     {
-        hostname = node_hostname;
-        group = node_group;
+        bail!("{address} claims to be {hostname:?}, but is whitelisted as {wanted:?}");
+    }
 
-        if let Some(wanted) = wanted_hostname
-            && wanted != hostname
-        {
-            bail!("{address} claims to be {hostname:?}, but is whitelisted as {wanted:?}");
+    let (serial, cmd_receiver) = handle_new_node(&address, &hostname, &group, hub_state);
+    broadcast_update(
+        serial,
+        &node_event(NodeEvent::Connect {
+            hostname: hostname.clone(),
+            reconnect,
+        }),
+        hub_state,
+    );
+    let verb = match reconnect {
+        false => "connected",
+        true => "reconnected",
+    };
+    match group {
+        None => println!("{address} ({hostname}) {verb} and was assigned serial {serial}"),
+        Some(ref group) => {
+            println!("{address} ({hostname}:{group}) {verb} and was assigned serial {serial}")
         }
-
-        (serial, cmd_receiver) = handle_new_node(&address, &hostname, &group, hub_state);
-        broadcast_update(
-            serial,
-            &node_event(NodeEvent::Connect(hostname.clone())),
-            hub_state,
-        );
-        match group {
-            None => println!("{address} ({hostname}) connected and was assigned serial {serial}"),
-            Some(ref group) => {
-                println!(
-                    "{address} ({hostname}:{group}) connected and was assigned serial {serial}"
-                )
-            }
-        }
-    } else {
-        bail!("Invalid initial response: Should be Response::Connect");
     }
 
     // ack with node hostname to confirm connection establishment
     stream.write(&Response::Connect {
         hostname: hostname.clone(),
         group: group.clone(),
+        reconnect,
     })?;
 
     thread::scope(|s| {

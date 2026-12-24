@@ -22,11 +22,9 @@ use secmon::utils::watchdog;
 ///
 /// This is a blocking function and does not exit unless interrupted.
 pub fn main() -> Result<()> {
-    // only print error when last connect is successful
-    // otherwise, retry silently, if applicable
-    // note: initialize to true to print first error
-    let mut last_connect_successful = true;
-    let mut reconnect_wait = 100;
+    let mut first_connect = true; // only true on first connect
+    let mut last_connect_successful = true; // init to true to print first error
+    let mut reconnect_wait = Duration::from_millis(100);
     loop {
         let node_config = get_config!(node);
         let NodeConfig {
@@ -102,33 +100,44 @@ pub fn main() -> Result<()> {
                 }));
             }
 
-            // wrap stream in `NoisyStream` with optional encryption
             let mut stream = NoisyStream { stream, noise };
 
-            // respond hostname on new connection
+            // secmon handshake
             let NodeConfig {
                 hostname, group, ..
             } = node_config;
             stream.write(&Response::Connect {
                 hostname: hostname.clone(),
                 group: group.clone(),
+                reconnect: !first_connect,
             })?;
 
-            // confirm acknowledgement of connection
+            // check ack on connect
             // this is necessary because noise protocol may silently fail a connection
-            match stream.read::<Response>()? {
-                Response::Connect {
-                    hostname: echo_hostname,
-                    group: echo_group,
-                } if *hostname == echo_hostname && *group == echo_group => {
-                    println!("Connected to hub {ip}:{port}");
+            let Response::Connect {
+                hostname: echo_hostname,
+                group: echo_group,
+                reconnect: echo_reconnect,
+            } = stream.read::<Response>()?
+            else {
+                bail!(
+                    "Failed to complete secmon handshake: missing Response::Connect acknowledgment"
+                );
+            };
 
-                    last_connect_successful = true;
-                    reconnect_wait = 100;
-                }
-                _ => {
-                    bail!("Failed to complete noise protocol handshake");
-                }
+            if *hostname == echo_hostname
+                && *group == echo_group
+                && !first_connect == echo_reconnect
+            {
+                println!("Connected to hub {ip}:{port}");
+
+                first_connect = false;
+                last_connect_successful = true;
+                reconnect_wait = Duration::from_millis(100);
+            } else {
+                bail!(
+                    "Failed to complete secmon handshake: invalid Response::Connect acknowledgment"
+                );
             }
 
             #[cfg(feature = "fault-injection")]
@@ -284,10 +293,10 @@ pub fn main() -> Result<()> {
             return Ok(());
         } // otherwise, reconnect
 
-        reconnect_wait += reconnect_wait; // exponential back-off
-        reconnect_wait = std::cmp::min(reconnect_wait, 128000); // max wait
-        println!("Reconnecting after {reconnect_wait}ms...");
-        thread::sleep(Duration::from_millis(reconnect_wait));
+        reconnect_wait += reconnect_wait;
+        reconnect_wait = std::cmp::min(reconnect_wait, Duration::from_secs(16));
         last_connect_successful = false;
+        println!("Reconnecting after {}ms...", reconnect_wait.as_millis());
+        thread::sleep(reconnect_wait);
     }
 }
