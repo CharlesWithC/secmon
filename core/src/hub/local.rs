@@ -110,7 +110,7 @@ fn node_execute(
 /// Main thread function for a single local client connection.
 ///
 /// This is a blocking function and does not exit unless interrupted.
-fn thread_main(mut stream: UnixStream, hub_state: HubStateMutex) -> Result<()> {
+fn thread_main(mut stream: UnixStream, hub_state: HubStateMutex) -> Result<!> {
     loop {
         let command = stream.read::<ClientRequest>()?;
         println!("Received {command}");
@@ -161,19 +161,18 @@ fn thread_main(mut stream: UnixStream, hub_state: HubStateMutex) -> Result<()> {
 /// Main function listening for incoming local client connections.
 ///
 /// This is a blocking function and does not exit unless interrupted.
-pub fn main(listener: UnixListener, hub_state: HubStateMutex) {
-    for stream in listener.incoming() {
-        match stream {
-            Ok(stream) => {
+pub fn main(listener: UnixListener, hub_state: HubStateMutex) -> ! {
+    loop {
+        match listener.accept() {
+            Ok((stream, _)) => {
                 let hub_state: HubStateMutex = Arc::clone(&hub_state);
 
                 thread::spawn(move || {
-                    if let Err(e) = thread_main(stream, hub_state) {
-                        // this is triggered whenever client disconnect
-                        // which is almost always "failed to fill buffer"
-                        // so we use `vprintln` instead of `eprintln`
-                        vprintln!("Error while handling local connection: {e}");
-                    }
+                    // blocking function `thread_main` only returns on error
+                    // which is almost always client disconnect / "failed to fill buffer"
+                    // so we use `vprintln` instead of `eprintln`
+                    let Err(e) = thread_main(stream, hub_state);
+                    vprintln!("Error while handling local connection: {e}");
                 });
             }
             Err(e) => {

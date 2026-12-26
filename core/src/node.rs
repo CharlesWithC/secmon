@@ -26,7 +26,7 @@ use secmon::utils::watchdog;
 /// Node-side main function to communicate with hub.
 ///
 /// This is a blocking function and does not exit unless interrupted.
-pub fn main() -> Result<()> {
+pub fn main() -> Result<!> {
     let mut first_connect = true; // only true on first connect
     let mut last_connect_successful = true; // init to true to print first error
     let mut reconnect_wait = Duration::from_millis(100);
@@ -312,7 +312,7 @@ pub fn main() -> Result<()> {
 
         if exit_flag.load(Ordering::Relaxed) {
             println!("Received shutdown signal, exiting gracefully...");
-            return Ok(());
+            std::process::exit(0);
         }
 
         if let Err(e) = result {
@@ -325,7 +325,7 @@ pub fn main() -> Result<()> {
             }
         } else {
             // if no reconnect, then complete and return
-            return Ok(());
+            std::process::exit(0);
         } // otherwise, reconnect
 
         reconnect_wait = (2 * reconnect_wait).min(Duration::from_secs(16));

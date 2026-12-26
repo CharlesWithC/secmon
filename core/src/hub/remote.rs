@@ -157,13 +157,11 @@ fn handle_stream_close(serial: u32, hub_state: &HubStateMutex) {
 /// Main thread function for a single remote node connection.
 ///
 /// This is a blocking function and does not exit unless interrupted.
-fn thread_main(mut stream: TcpStream, hub_state: &HubStateMutex) -> Result<()> {
-    let address = stream.peer_addr().unwrap();
-    stream.set_nodelay(true)?;
-
+fn thread_main(mut stream: TcpStream, address: SocketAddr, hub_state: &HubStateMutex) -> Result<!> {
     // set timeout to 3 keepalives
     // i.e. if we miss 3 consecutive keepalives, we kill the connection
     //      this prevents a connection from hanging forever if node dies
+    stream.set_nodelay(true)?;
     stream.set_write_timeout(Some(TCP_KEEPALIVE_INTERVAL * 3))?;
     stream.set_read_timeout(Some(TCP_KEEPALIVE_INTERVAL * 3))?;
 
@@ -301,7 +299,7 @@ fn thread_main(mut stream: TcpStream, hub_state: &HubStateMutex) -> Result<()> {
         //       thread is terminated when `cmd_sender` is dropped, at cleanup when tcp stream closes
         let sw_t = sw.clone();
         let pr = pending_resp.clone();
-        s.spawn(move || -> Result<()> {
+        s.spawn(move || -> Result<!> {
             loop {
                 let (payload, resp_sender) = cmd_receiver.recv()?;
                 pr.lock().unwrap().insert(request_serial, resp_sender);
@@ -316,7 +314,7 @@ fn thread_main(mut stream: TcpStream, hub_state: &HubStateMutex) -> Result<()> {
         // thread that receives node `ExecUpdate` and forwards to local
         // note: `sr_r` is moved here
         //       thread is terminated when `sr_s` is dropped, at cleanup when tcp stream closes
-        s.spawn(move || -> Result<()> {
+        s.spawn(move || -> Result<!> {
             loop {
                 let ExecUpdate {
                     serial,
@@ -344,7 +342,7 @@ fn thread_main(mut stream: TcpStream, hub_state: &HubStateMutex) -> Result<()> {
         // main function that handles stream read
         // note: `stream` and `sr_s` are moved here; this is the only stream "reading" function
         // note: this is a blocking function that terminates on stream close
-        let result = move || -> Result<()> {
+        let result = move || -> Result<!> {
             loop {
                 let message = stream.read::<Message>()?;
 
@@ -422,7 +420,7 @@ fn thread_cleanup(hub_state: HubStateMutex, cleanup_state: CleanupStateMutex) {
 /// Main function listening for incoming remote node connections.
 ///
 /// This is a blocking function and does not exit unless interrupted.
-pub fn main(listener: TcpListener, hub_state: HubStateMutex) {
+pub fn main(listener: TcpListener, hub_state: HubStateMutex) -> ! {
     // (serial, expire_time) pairs
     // when node disconnects, it is added here with expire_time = now + disconnect_grace_period
     // when expire_time < now, it is removed from hub_state and this list
@@ -433,18 +431,16 @@ pub fn main(listener: TcpListener, hub_state: HubStateMutex) {
         move || thread_cleanup(hub_state, cleanup_state)
     });
 
-    for stream in listener.incoming() {
-        match stream {
-            Ok(stream) => {
+    loop {
+        match listener.accept() {
+            Ok((stream, address)) => {
                 let hub_state: HubStateMutex = hub_state.clone();
                 let cleanup_state: CleanupStateMutex = cleanup_state.clone();
 
                 thread::spawn(move || {
-                    let address = stream.peer_addr().unwrap();
-
-                    if let Err(e) = thread_main(stream, &hub_state) {
-                        eprintln!("Error while handling remote connection ({address}): {e}");
-                    }
+                    // blocking function `thread_main` only returns on error
+                    let Err(e) = thread_main(stream, address, &hub_state);
+                    eprintln!("Error while handling remote connection ({address}): {e}");
 
                     // update `hub_state` to indicate disconnection
                     let mut guard = hub_state.lock().unwrap();

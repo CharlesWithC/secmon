@@ -21,7 +21,7 @@ mod remote;
 /// Hub daemon main function for handling remote node connections and local client commands.
 ///
 /// This is a blocking function and does not exit unless interrupted.
-pub fn main_daemon(socket_path: String) -> Result<()> {
+pub fn main_daemon(socket_path: String) -> Result<!> {
     let listener_local = UnixListener::bind(&socket_path)
         .map_err(|e| anyhow!("Unable to bind {socket_path}: {e}"))?;
     println!("Listening on {socket_path} for client commands");
@@ -40,19 +40,12 @@ pub fn main_daemon(socket_path: String) -> Result<()> {
     let hub_state: HubStateMutex =
         Arc::new(Mutex::new((0, HubNodes::new(), SubscribedClients::new())));
 
-    thread::scope(|s| {
-        let hub_state_local: HubStateMutex = hub_state.clone();
-        s.spawn(move || {
-            local::main(listener_local, hub_state_local);
-        });
-
-        let hub_state_remote: HubStateMutex = hub_state.clone();
-        s.spawn(move || {
-            remote::main(listener_remote, hub_state_remote);
-        });
+    let hub_state_local: HubStateMutex = hub_state.clone();
+    thread::spawn(move || {
+        local::main(listener_local, hub_state_local);
     });
 
-    Ok(())
+    remote::main(listener_remote, hub_state)
 }
 
 /// Hub client main function for handling local client command.
