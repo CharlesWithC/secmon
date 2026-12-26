@@ -5,7 +5,6 @@ use secmon::models::hub as hub_models;
 use secmon::models::packet as packet_models;
 use secmon_utils::client as client_utils;
 use std::path::PathBuf;
-use std::time::SystemTime;
 use tempfile::{TempDir, tempdir};
 
 /// Temporary client socket in a temporary directory.
@@ -25,12 +24,11 @@ pub struct TempSocket {
 impl TempSocket {
     delegate! {
         to client_utils::ClientSocket::from_path(self.path.clone().into_string().unwrap())? {
-            pub fn request(&self, command: hub_models::ClientCommand) -> Result<Receiver<hub_models::ClientResponse>>;
-            pub fn request_blocking(&self, command: hub_models::ClientCommand) -> Result<hub_models::ClientResponse>;
-            pub fn list_nodes(&self) -> Result<Vec<hub_models::Node>>;
-            pub fn find_nodes(&self, query: String) -> Result<Vec<hub_models::Node>>;
-            pub fn execute(&self, serial: u32, command_label: String, expire_time: Option<SystemTime>) -> Result<Receiver<packet_models::Response>>;
-            pub fn execute_blocking(&self, serial: u32, command_label: String, expire_time: Option<SystemTime>) -> Result<packet_models::Response>;
+            pub fn request(&self, command: hub_models::ClientRequest) -> Result<Receiver<hub_models::ClientResponse>>;
+            pub fn request_blocking(&self, command: hub_models::ClientRequest) -> Result<hub_models::ClientResponse>;
+            pub fn list_nodes(&self, query: Option<String>) -> Result<Vec<hub_models::Node>>;
+            pub fn execute(&self, serial: u32, command_label: String) -> Result<Receiver<(packet_models::ExecStatus, Option<packet_models::ExecUpdatePayload>)>>;
+            pub fn execute_blocking(&self, serial: u32, command_label: String) -> Result<(packet_models::ExecStatus, String)>;
         }
     }
 

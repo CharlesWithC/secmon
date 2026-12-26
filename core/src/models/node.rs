@@ -16,32 +16,7 @@ pub const TCP_KEEPALIVE_INTERVAL: Duration = //
         Duration::from_secs(60)
     };
 
-/// Error info for an attribute of node data
-#[derive(Debug, Serialize, Deserialize, Clone, PartialEq)]
-pub enum NodeDataError {
-    /// Hub has not received the first update from node
-    Initializing,
-
-    /// Node is not monitoring the specific attribute
-    NotMonitored,
-
-    /// Generic error message on collecting information
-    Message(String),
-}
-
-impl fmt::Display for NodeDataError {
-    fn fmt(&self, f: &mut fmt::Formatter) -> fmt::Result {
-        match self {
-            Self::Initializing => write!(f, "Initializing"),
-            Self::NotMonitored => write!(f, "NotMonitored"),
-            Self::Message(message) => {
-                write!(f, "Message(message={message:?})")
-            }
-        }
-    }
-}
-
-/// Full tracked and stored state of a node, excluding state that is not stored
+/// Full tracked and stored state of a node, excluding tracked-only states.
 #[derive(Debug, Serialize, Deserialize, Clone, PartialEq)]
 pub struct NodeState {
     pub sessions: Sessions,
@@ -61,9 +36,7 @@ impl fmt::Display for NodeState {
     }
 }
 
-/// A connection-related event. No state/data update is included.
-///
-/// This event is emitted by hub's tcp connection manager.
+/// A TCP-connection-related event emitted by hub's remote node handler.
 #[derive(Debug, Serialize, Deserialize, Clone, PartialEq)]
 pub enum NodeEvent {
     /// Node connected
@@ -87,16 +60,12 @@ impl fmt::Display for NodeEvent {
     }
 }
 
-/// Atomic update from node on tracked state, including state that is not stored
+/// Atomic update of changed node state and tracked-only data.
 #[derive(Debug, Serialize, Deserialize, Clone, PartialEq)]
 pub struct NodeUpdate {
     pub sessions: Option<Sessions>,
     pub wg_peers: Option<WgPeers>,
-    /// We use `AuthLogUpdate` because `AuthLog` does not embed errors.
-    ///
-    /// Stored states do not require such wrapping as they embed errors already.
     pub auth_log: Option<AuthLogUpdate>,
-    /// Connection-related event emitted by hub.
     pub event: Option<NodeEvent>,
 }
 
@@ -122,7 +91,32 @@ impl fmt::Display for NodeUpdate {
     }
 }
 
-/// User session (stored state)
+/// Error for an attribute of node data.
+#[derive(Debug, Serialize, Deserialize, Clone, PartialEq)]
+pub enum NodeDataError {
+    /// Hub has not received the first update from node
+    Initializing,
+
+    /// Node is not monitoring the specific attribute
+    NotMonitored,
+
+    /// Generic error on collecting information
+    Generic(String),
+}
+
+impl fmt::Display for NodeDataError {
+    fn fmt(&self, f: &mut fmt::Formatter) -> fmt::Result {
+        match self {
+            Self::Initializing => write!(f, "Initializing"),
+            Self::NotMonitored => write!(f, "NotMonitored"),
+            Self::Generic(error) => {
+                write!(f, "{error:?}")
+            }
+        }
+    }
+}
+
+/// User session (tracked and stored).
 #[derive(Debug, Serialize, Deserialize, Clone, PartialEq)]
 pub struct Session {
     /// Name of user relevant to the session
@@ -133,6 +127,7 @@ pub struct Session {
     pub login: SystemTime,
 }
 
+/// All user sessions.
 pub type Sessions = Result<Vec<Session>, NodeDataError>;
 
 impl fmt::Display for Session {
@@ -149,7 +144,7 @@ impl fmt::Display for Session {
     }
 }
 
-/// WireGuard peer (stored state)
+/// WireGuard peer (tracked and stored).
 #[derive(Debug, Serialize, Deserialize, Clone, PartialEq)]
 pub struct WgPeer {
     /// WireGuard interface
@@ -162,6 +157,7 @@ pub struct WgPeer {
     pub latest_handshake: Option<SystemTime>,
 }
 
+/// All WireGuard peers.
 pub type WgPeers = Result<Vec<WgPeer>, NodeDataError>;
 
 impl fmt::Display for WgPeer {
@@ -180,7 +176,7 @@ impl fmt::Display for WgPeer {
     }
 }
 
-/// Auth log entry (tracked-only; not stored)
+/// Auth log entry (tracked-only).
 #[derive(Debug, Serialize, Deserialize, Clone, PartialEq)]
 pub struct AuthLog {
     /// Time of the entry
@@ -193,6 +189,7 @@ pub struct AuthLog {
     pub detail: AuthLogDetail,
 }
 
+/// Auth log update.
 pub type AuthLogUpdate = Result<AuthLog, NodeDataError>;
 
 impl fmt::Display for AuthLog {
@@ -208,7 +205,7 @@ impl fmt::Display for AuthLog {
     }
 }
 
-/// Detail of auth log entry
+/// Details of auth log entry.
 #[derive(Debug, Serialize, Deserialize, Clone, PartialEq)]
 pub enum AuthLogDetail {
     /// SSH connection started

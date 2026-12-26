@@ -4,7 +4,7 @@ use std::process::Command;
 use std::time::{Duration, SystemTime, UNIX_EPOCH};
 
 use secmon::models::node::{AuthLog, AuthLogDetail, Session, WgPeer};
-use secmon::traits::exec::{CommandExec, ExecResult};
+use secmon::traits::exec::CommandExec;
 
 /// Executes `who -w` and returns parsed result.
 ///
@@ -17,23 +17,18 @@ pub fn get_sessions() -> Result<Vec<Session>, String> {
     // and fallback to `who` (which implies we're likely not on latest ubuntu)
     // note: if `gnuwho` fails in the future, we might have to consider /run/systemd/sessions
     //       though it is marked as "This is private data. Do not parse.".
-    let res_who: ExecResult;
     let mut command = Command::new("gnuwho");
     command.args(["-w"]).env("LC_ALL", "C.UTF-8");
-    if let Ok(result) = command.run(None) {
-        // `gnuwho` exists
-        res_who = result;
-    } else {
-        // `gnuwho` does not exist (or for whatever reason we cannot execute it)
+    let (output, result) = command.run(None).or_else(|_| {
         let mut command = Command::new("who");
         command.args(["-w"]).env("LC_ALL", "C.UTF-8");
-        res_who = command.run(None)?;
-    }
-    if !res_who.status.success() {
-        return Err(format!("{}", res_who));
+        command.run(None)
+    })?;
+    if !result.status.success() {
+        return Err(format!("{}", result));
     }
 
-    for line in res_who.output.lines() {
+    for line in output.lines() {
         let parts = line.split_whitespace().collect::<Vec<_>>();
         if parts.len() < 3 {
             return Err("command 'who' did not produce a valid output".to_owned());
@@ -75,13 +70,12 @@ pub fn get_wg_peers() -> Result<Vec<WgPeer>, String> {
 
     let mut command = Command::new("wg");
     command.args(["show", "all", "dump"]);
-
-    let res_endpoints = command.run(None)?;
-    if !res_endpoints.status.success() {
-        return Err(format!("{}", res_endpoints));
+    let (output, result) = command.run(None)?;
+    if !result.status.success() {
+        return Err(format!("{}", result));
     }
 
-    for line in res_endpoints.output.lines() {
+    for line in output.lines() {
         let parts = line.split_whitespace().collect::<Vec<_>>();
         if parts.len() == 9 {
             wg_peers.push(WgPeer {

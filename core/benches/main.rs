@@ -1,12 +1,13 @@
 use anyhow::{Result, anyhow};
 use crossbeam_channel::{Receiver, TryRecvError};
 use divan::Bencher;
-use secmon::config;
-use secmon::models::packet::{Response, ResultStatus};
 use std::fmt;
 use std::io::Write;
 use std::time::Duration;
 use tempfile::NamedTempFile;
+
+use secmon::config;
+use secmon::models::packet::{ExecStatus, ExecUpdatePayload};
 
 use crate::utils::child::DaemonChild;
 
@@ -95,13 +96,13 @@ fn run(
 
     // response receiver + stage of execute
     // stage = 0: requested | 1: received first echo | 2: received second echo | -> drop on success
-    let mut rxs = Vec::<(Receiver<Response>, u32)>::new();
+    let mut rxs = Vec::<(Receiver<(ExecStatus, Option<ExecUpdatePayload>)>, u32)>::new();
 
     // execute commands
-    let nodes = socket.list_nodes()?;
+    let nodes = socket.list_nodes(None)?;
     for node in nodes {
         for _ in 0..case.execs {
-            let rx = socket.execute(node.serial, COMMAND_LABEL.to_owned(), None)?;
+            let rx = socket.execute(node.serial, COMMAND_LABEL.to_owned())?;
             rxs.push((rx, 0));
         }
     }
@@ -109,24 +110,24 @@ fn run(
     // get response for execute
     while !rxs.is_empty() {
         for (rx, stage) in rxs.iter_mut() {
-            let resp = match rx.try_recv() {
+            let data = match rx.try_recv() {
                 Ok(resp) => resp,
                 Err(TryRecvError::Disconnected) => panic!("channel should be alive"),
                 Err(TryRecvError::Empty) => continue,
             };
 
-            let (status, line) = match_and_extract!(
-                "Response::ResultStream",
-                resp,
-                Response::ResultStream { status, line, .. },
-                (status, line)
-            )
-            .expect("result should be matched");
-
-            match (status, line.as_str()) {
-                (ResultStatus::Pending, ECHO_LINE_1) => *stage = 1,
-                (ResultStatus::Pending, ECHO_LINE_2) => *stage = 2,
-                (ResultStatus::Success, "success") => *stage = 3,
+            match data {
+                (ExecStatus::Pending, Some(ExecUpdatePayload::Line(s)))
+                    if s.as_str() == ECHO_LINE_1 =>
+                {
+                    *stage = 1
+                }
+                (ExecStatus::Pending, Some(ExecUpdatePayload::Line(s)))
+                    if s.as_str() == ECHO_LINE_2 =>
+                {
+                    *stage = 2
+                }
+                (ExecStatus::Success, None) => *stage = 3,
                 _ => panic!("result should be matched"),
             }
         }

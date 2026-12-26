@@ -1,6 +1,6 @@
 # SecMon: HTTP
 
-HTTP server integration that exposes unix-socket-based hub command interface over HTTP.
+HTTP server integration that exposes unix-socket-based hub client interface over HTTP.
 
 This integration should allow clients written in other programming languages to easily communicate with the hub daemon, as the HTTP server handles translation between json serialization and postcard binary serialization.
 
@@ -23,27 +23,11 @@ curl --no-buffer --include \
      http://localhost:9993/subscribe
 
 # lists all nodes
-curl http://localhost:9993/list
+curl http://localhost:9993/
 
 # queries nodes with "fury"
 # note: query string can be serial, address, hostname, or group
 curl http://localhost:9993/fury
-
-# fetches node state from node with serial 1
-# note: serial is required to identify a unique node
-curl -X POST \
-     -H "Content-Type: application/json" \
-     -d '"NodeState"' \
-     http://localhost:9993/1/execute
-
-# executes a raw command on node with serial 1
-# sets a 5 second wait timeout
-# note: streaming response not supported
-curl -X POST \
-     -H "Content-Type: application/json" \
-     -H "Expires-In: 5" \
-     -d '{"Execute": { "command_label": "reboot", "stream": false }}' \
-     http://localhost:9993/1/execute
 ```
 
 See `secmon-http help` for more information.

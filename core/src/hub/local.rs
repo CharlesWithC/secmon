@@ -3,24 +3,34 @@ use crossbeam_channel::{RecvTimeoutError, unbounded};
 use std::os::unix::net::{UnixListener, UnixStream};
 use std::sync::Arc;
 use std::thread;
-use std::time::SystemTime;
 
 use secmon::logging::vprintln;
 use secmon::models::hub::{
-    ClientCommand, ClientResponse, HubStateMutex, Node, UNIX_KEEPALIVE_INTERVAL,
+    ClientRequest, ClientResponse, ClientResponseError, HubStateMutex, Node,
+    UNIX_KEEPALIVE_INTERVAL,
 };
 use secmon::models::node::NodeUpdate;
-use secmon::models::packet::{Request, Response};
+use secmon::models::packet::{ExecPayload, ExecStatus, ExecUpdatePayload};
 use secmon::traits::iosered::IOSerialized;
 
-/// Returns the result of finding nodes based on a query string.
+/// Handles `ClientRequest::ListNodes`. Returns nodes identified by `query`.
 ///
-/// If `query` matches some group, then return all nodes in the group.
+/// If `query` matches some group, then returns all nodes in the group.
 ///
-/// Otherwise, return nodes that match serial, address, or hostname.
-fn find_nodes(query: String, hub_state: &HubStateMutex) -> ClientResponse {
+/// Otherwise, returns nodes that match serial, address, or hostname.
+fn list_nodes(query: Option<String>, hub_state: &HubStateMutex) -> ClientResponse {
     let guard = hub_state.lock().unwrap();
     let (_, ref nodes, _) = *guard;
+
+    let Some(query) = query else {
+        return ClientResponse::Nodes(
+            nodes
+                .iter()
+                .map(|(node, _)| node)
+                .cloned()
+                .collect::<Vec<Node>>(),
+        );
+    };
 
     let has_group = nodes
         .iter()
@@ -43,60 +53,55 @@ fn find_nodes(query: String, hub_state: &HubStateMutex) -> ClientResponse {
     )
 }
 
-/// Handles forwarding a raw command to a given node, and relaying the node's response.
+/// Handles `ClientRequest::Execute` and relays `(ExecStatus, ExecUpdatePayload)`.
 ///
-/// Note: Hub doesn't set expire time, or execute timeout for a command. These should be
-/// handled by client and node. Hub would only act as a data transporter.
-fn handle_raw_command(
+/// This is a blocking function and does not exit until command execution completes.
+fn node_execute(
     mut stream: &UnixStream,
-    (serial, command, expire_time): (u32, Request, Option<SystemTime>),
+    (node_serial, payload): (u32, ExecPayload),
     hub_state: &HubStateMutex,
 ) -> Result<()> {
     let guard = hub_state.lock().unwrap();
     let (_, ref nodes, _) = *guard;
 
-    if let Some((_, sender)) = nodes.iter().find(|(node, _)| node.serial == serial) {
-        if sender.is_none() {
-            stream.write(&ClientResponse::RawResponse(Response::NodeDisconnected))?;
-            return Ok(());
-        }
-
-        let (resp_s, resp_r) = unbounded::<Response>();
-        if let Err(e) = sender
-            .as_ref()
-            .unwrap()
-            .send((command, resp_s, expire_time))
-        {
-            drop(guard);
-            stream.write(&ClientResponse::Error(format!("{e}")))?;
-            return Ok(());
-        }
+    let Some((_, sender)) = nodes.iter().find(|(node, _)| node.serial == node_serial) else {
         drop(guard);
+        stream.write(&ClientResponse::Error(ClientResponseError::NodeNotFound))?;
+        return Ok(());
+    };
 
-        // note: `resp_r.recv()` can fail when hub/remote ignore the command and `continue`
-        //       which drops `resp_s` and closes the channel
+    let Some(sender) = sender else {
+        drop(guard);
+        stream.write(&ClientResponse::NodeExecUpdate {
+            status: ExecStatus::Disconnected,
+            payload: None,
+        })?;
+        return Ok(());
+    };
 
-        loop {
-            match resp_r.recv_timeout(UNIX_KEEPALIVE_INTERVAL) {
-                Ok(response) => {
-                    let is_streaming = secmon::utils::is_streaming_response(&response);
-                    stream.write(&ClientResponse::RawResponse(response))?;
-                    if !is_streaming {
-                        break;
-                    }
-                }
-                Err(RecvTimeoutError::Disconnected) => {
-                    stream.write(&ClientResponse::RawResponse(Response::NodeDisconnected))?;
+    let (resp_s, resp_r) = unbounded::<(ExecStatus, Option<ExecUpdatePayload>)>();
+    sender.send((payload, resp_s))?;
+    drop(guard);
+
+    loop {
+        match resp_r.recv_timeout(UNIX_KEEPALIVE_INTERVAL) {
+            Ok((status, payload)) => {
+                stream.write(&ClientResponse::NodeExecUpdate { status, payload })?;
+                if status != ExecStatus::Pending {
                     break;
                 }
-                Err(RecvTimeoutError::Timeout) => {
-                    stream.write(&ClientResponse::KeepAlive)?;
-                }
+            }
+            Err(RecvTimeoutError::Disconnected) => {
+                stream.write(&ClientResponse::NodeExecUpdate {
+                    status: ExecStatus::Disconnected,
+                    payload: None,
+                })?;
+                break;
+            }
+            Err(RecvTimeoutError::Timeout) => {
+                stream.write(&ClientResponse::KeepAlive)?;
             }
         }
-    } else {
-        drop(guard);
-        stream.write(&ClientResponse::NodeNotFound)?;
     }
 
     Ok(())
@@ -107,11 +112,11 @@ fn handle_raw_command(
 /// This is a blocking function and does not exit unless interrupted.
 fn thread_main(mut stream: UnixStream, hub_state: HubStateMutex) -> Result<()> {
     loop {
-        let command = stream.read::<ClientCommand>()?;
+        let command = stream.read::<ClientRequest>()?;
         println!("Received {command}");
 
         match command {
-            ClientCommand::Subscribe => {
+            ClientRequest::Subscribe => {
                 let (s, r) = unbounded::<(u32, NodeUpdate)>();
 
                 let mut guard = hub_state.lock().unwrap();
@@ -139,24 +144,15 @@ fn thread_main(mut stream: UnixStream, hub_state: HubStateMutex) -> Result<()> {
                 // no need to try to remove subscriber
                 // remote would remove zombie subscribers automatically
             }
-            ClientCommand::ListNodes => {
-                let guard = hub_state.lock().unwrap();
-                let (_, ref nodes, _) = *guard;
-                let nodes =
-                    ClientResponse::Nodes(nodes.iter().map(|(node, _)| node.clone()).collect());
-                drop(guard);
-                stream.write(&nodes)?;
-            }
-            ClientCommand::FindNodes { query } => {
-                let resp = find_nodes(query, &hub_state);
+            ClientRequest::ListNodes { query } => {
+                let resp = list_nodes(query, &hub_state);
                 stream.write(&resp)?;
             }
-            ClientCommand::RawCommand {
-                node_serial: serial,
-                command,
-                expire_time,
+            ClientRequest::NodeExecute {
+                node_serial,
+                payload,
             } => {
-                handle_raw_command(&stream, (serial, command, expire_time), &hub_state)?;
+                node_execute(&stream, (node_serial, payload), &hub_state)?;
             }
         }
     }

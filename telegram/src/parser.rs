@@ -8,7 +8,7 @@ use tempfile::TempDir;
 
 use secmon::models::hub::Node;
 use secmon::models::node::{AuthLog, AuthLogDetail, NodeDataError, NodeEvent, NodeUpdate};
-use secmon::models::packet::{Response, ResultStatus};
+use secmon::models::packet::ExecStatus;
 
 /// Returns node update parsed in user-friendly format.
 ///
@@ -123,7 +123,7 @@ pub fn parse_node(tz: &Tz, node: &Node) -> String {
                 NodeDataError::NotMonitored => {
                     format!("")
                 }
-                NodeDataError::Message(msg) => {
+                NodeDataError::Generic(msg) => {
                     format!("{}: {}\n", $attr, msg)
                 }
             }
@@ -213,57 +213,42 @@ pub fn parse_node_list(tz: &Tz, nodes: &Vec<Node>) -> Option<String> {
 /// `Some(tempdir)` and `Some(path)` are returned to access the file and clean up the directory.
 pub fn parse_result(
     node: &Node,
-    response: &Response,
+    status: ExecStatus,
+    output: String,
 ) -> Result<(String, Option<TempDir>, Option<PathBuf>)> {
-    match response {
-        Response::Result {
-            serial: _,
-            status,
-            output,
-        } => {
-            let mut ret = format!("<b>{}</b> (<code>{}</code>)\n", node.hostname, node.address);
-            let mut tempdir: Option<TempDir> = None;
-            let mut path: Option<PathBuf> = None;
+    let mut ret = format!("<b>{}</b> (<code>{}</code>)\n", node.hostname, node.address);
+    let mut tempdir: Option<TempDir> = None;
+    let mut path: Option<PathBuf> = None;
 
-            let output = match output.as_str().trim() {
-                "" => "<i>No output</i>".to_owned(),
-                text if text.len() <= 200 => format!("\n<code>{text}</code>"),
-                text => {
-                    // text.len() > 200
-                    tempdir = Some(tempfile::tempdir()?);
-                    path = Some(tempdir.as_ref().unwrap().path().join("output.txt"));
-                    writeln!(File::create(path.as_ref().unwrap())?, "{text}")?;
-                    "<i>See attached file</i>".to_owned()
-                }
-            };
-
-            match status {
-                ResultStatus::Timeout => {
-                    ret += format!("⏰ Timeout: {}", output).as_str();
-                }
-                ResultStatus::Success => {
-                    ret += format!("✅ Success: {}", output).as_str();
-                }
-                ResultStatus::Failure => {
-                    ret += format!("❌ Failure: {}", output).as_str();
-                }
-                _ => {
-                    ret += format!("⚠️ Unknown Status: {output}").as_str(); // shouldn't happen
-                }
-            }
-
-            Ok((ret, tempdir, path))
+    let output = match output.as_str().trim() {
+        "" => "<i>No output</i>".to_owned(),
+        text if text.len() <= 200 => format!("\n<code>{text}</code>"),
+        text => {
+            // text.len() > 200
+            tempdir = Some(tempfile::tempdir()?);
+            path = Some(tempdir.as_ref().unwrap().path().join("output.txt"));
+            writeln!(File::create(path.as_ref().unwrap())?, "{text}")?;
+            "<i>See attached file</i>".to_owned()
         }
-        Response::NodeDisconnected => {
-            let mut ret = format!("<b>{}</b> (<code>{}</code>)\n", node.hostname, node.address);
+    };
+
+    match status {
+        ExecStatus::Timeout => {
+            ret += format!("⏰ Timeout: {}", output).as_str();
+        }
+        ExecStatus::Success => {
+            ret += format!("✅ Success: {}", output).as_str();
+        }
+        ExecStatus::Failure => {
+            ret += format!("❌ Failure: {}", output).as_str();
+        }
+        ExecStatus::Disconnected => {
             ret += "❌ Failure: Node disconnected";
-
-            Ok((ret, None, None))
         }
-        _ => Ok((
-            format!("⚠️ Received unparsable result: {response}"),
-            None,
-            None,
-        )),
+        _ => {
+            ret += format!("⚠️ Unknown Status: {output}").as_str(); // shouldn't happen
+        }
     }
+
+    Ok((ret, tempdir, path))
 }

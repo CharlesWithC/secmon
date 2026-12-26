@@ -1,14 +1,14 @@
 use anyhow::{Result, anyhow};
+use std::collections::HashMap;
+use std::io::Write;
+use std::time::{Duration, Instant};
+use std::{fs, thread};
+use tempfile::NamedTempFile;
+
 use secmon::models::hub as hub_models;
 use secmon::models::node::TCP_KEEPALIVE_INTERVAL;
 use secmon::models::packet as packet_models;
-use secmon::models::packet::Request::NodeState;
 use secmon_utils::client as client_utils;
-use std::collections::HashMap;
-use std::io::Write;
-use std::time::{Duration, Instant, SystemTime};
-use std::{fs, thread};
-use tempfile::NamedTempFile;
 
 use crate::utils::{CONNECT_TIMEOUT, DISCONNECT_TIMEOUT};
 
@@ -36,7 +36,7 @@ fn sanity_check() -> Result<()> {
 
     // helper function to assert that one and only one node is in `nodes`, and its status matches `connected`.
     let assert_one_node = |connected: bool| -> Result<()> {
-        let nodes = socket.list_nodes()?;
+        let nodes = socket.list_nodes(None)?;
         assert!(
             nodes.len() == 1 && nodes.first().unwrap().connected == connected,
             "exactly one node with connected={connected:?} should be in list: {nodes:?}"
@@ -50,7 +50,7 @@ fn sanity_check() -> Result<()> {
 
     // test list nodes
     assert_one_node(true)?;
-    let nodes = socket.list_nodes()?;
+    let nodes = socket.list_nodes(None)?;
     assert!(
         nodes.first().unwrap().hostname == node_hostname,
         "node should have hostname {node_hostname}: {:?}",
@@ -59,14 +59,16 @@ fn sanity_check() -> Result<()> {
 
     // test request to non-existent node
     println!("Requesting NodeState from non-existent node");
-    let resp = socket.request_blocking(hub_models::ClientCommand::RawCommand {
+    let resp = socket.request_blocking(hub_models::ClientRequest::NodeExecute {
         node_serial: nodes.first().unwrap().serial + 1,
-        command: NodeState,
-        expire_time: None,
+        payload: packet_models::ExecPayload::Label(String::new()),
     })?;
     println!("Got {resp:?}");
     assert!(
-        matches!(resp, hub_models::ClientResponse::NodeNotFound),
+        matches!(
+            resp,
+            hub_models::ClientResponse::Error(hub_models::ClientResponseError::NodeNotFound)
+        ),
         "hub should return NodeNotFound error",
     );
 
@@ -105,7 +107,7 @@ fn sanity_check() -> Result<()> {
     child_hub.wait_for_node_down()?;
     let mut child_node = utils::spawn_daemon(utils::Daemon::Node, &config, &socket, None)?;
     child_node.wait_for_node_up()?;
-    let nodes = socket.list_nodes()?;
+    let nodes = socket.list_nodes(None)?;
     assert!(
         nodes.len() == 2,
         "two nodes should be in list on node reconnect: {nodes:?}"
@@ -122,10 +124,10 @@ fn sanity_check() -> Result<()> {
     child_hub.wait_for_node_down()?;
 
     let (ok, wait_time, nodes) = utils::wait::wait_cond(
-        socket.list_nodes()?,
+        socket.list_nodes(None)?,
         |nodes| nodes.is_empty(),
         |nodes| {
-            *nodes = socket.list_nodes()?;
+            *nodes = socket.list_nodes(None)?;
             Ok(())
         },
         DISCONNECT_TIMEOUT,
@@ -164,24 +166,17 @@ fn network_framing() -> Result<()> {
         let (mut _child_hub, mut _child_node) = utils::spawn_pair(&config, &socket, None)?;
 
         // get node serial
-        let nodes = socket.list_nodes()?;
+        let nodes = socket.list_nodes(None)?;
         let serial = nodes.first().expect("node should be connected").serial;
 
         // execute command
         println!("Executing command {COMMAND_LABEL:?} (large single-line output)");
-        let resp = socket.execute_blocking(serial, COMMAND_LABEL.to_owned(), None)?;
-        let (status, output) = match_and_extract!(
-            "Response::Result",
-            resp,
-            packet_models::Response::Result { status, output, .. },
-            (status, output)
-        )?;
+        let (status, output) = socket.execute_blocking(serial, COMMAND_LABEL.to_owned())?;
         assert!(
-            status == packet_models::ResultStatus::Success
+            status == packet_models::ExecStatus::Success
                 && output.find(&format!(";{COUNT_TO}")).is_some(),
             "command execution should succeed with expected string in output"
         );
-        println!("Got expected output");
     }
 
     Ok(())
@@ -190,10 +185,7 @@ fn network_framing() -> Result<()> {
 /// Test whether node handles command execution properly.
 ///
 /// 1. Check if node accepts whitelisted commands, and rejects non-whitelisted commands.
-/// 2. Check if node can handle multiple serialized commands simultaneously, and that
-///    serialized commands are processed even if a non-serialized command is mid-execution.
-/// 3. Check if node correctly queues multiple non-serialized commands, and that hub does
-///    not forward expired non-serialized commands and returns `CommandExpired` response.
+/// 2. Check if node can handle multiple serialized commands simultaneously.
 ///
 /// Note: Noise protocol is enabled for testing command multiplexing.
 #[test]
@@ -201,7 +193,6 @@ fn command_handling() -> Result<()> {
     const ALLOWED_COMMAND_LABEL: &str = "test";
     const ALLOWED_COMMAND_OUTPUT: &str = "this is a test";
     const RANDOM_COMMAND_LABEL: &str = "echo hello world";
-    const NODE_STATE_DELAY: Duration = Duration::from_secs(2);
 
     const COUNT_COMMAND_LABEL: &str = "count";
     const COUNT_ITERS: u32 = 10;
@@ -217,10 +208,6 @@ fn command_handling() -> Result<()> {
     let socket = utils::socket::TempSocket::new()?;
     let (cfg_hub, cfg_nodes) = utils::config::pair(1, true, true, true);
     let mut config = utils::config::merge(cfg_hub, cfg_nodes.first().cloned().unwrap());
-    let env = HashMap::from([(
-        "FAULT_NODE_STATE_DELAY".to_owned(),
-        NODE_STATE_DELAY.as_secs().to_string().to_owned(),
-    )]);
     config.node.command_allowlist.insert(
         ALLOWED_COMMAND_LABEL.to_owned(),
         format!("echo {ALLOWED_COMMAND_OUTPUT:?}"),
@@ -232,39 +219,27 @@ fn command_handling() -> Result<()> {
 
     // spawn hub and node
     println!("Spawning hub and node daemons with node state delay fault");
-    let (mut _child_hub, mut _child_node) = utils::spawn_pair(&config, &socket, Some(env))?;
+    let (mut _child_hub, mut _child_node) = utils::spawn_pair(&config, &socket, None)?;
 
     // get node serial
-    let nodes = socket.list_nodes()?;
+    let nodes = socket.list_nodes(None)?;
     let serial = nodes.first().expect("node should be connected").serial;
 
     // test `ALLOWED_COMMAND_LABEL` command (in allowlist)
     println!("Executing command {ALLOWED_COMMAND_LABEL:?} (in allowlist)");
-    let resp = socket.execute_blocking(serial, ALLOWED_COMMAND_LABEL.to_owned(), None)?;
-    println!("Got {resp:?}");
-    let (status, output) = match_and_extract!(
-        "Response::Result",
-        resp,
-        packet_models::Response::Result { status, output, .. },
-        (status, output)
-    )?;
+    let (status, output) = socket.execute_blocking(serial, ALLOWED_COMMAND_LABEL.to_owned())?;
+    println!("Got {output:?}");
     assert!(
-        status == packet_models::ResultStatus::Success && output == ALLOWED_COMMAND_OUTPUT,
+        status == packet_models::ExecStatus::Success && output == ALLOWED_COMMAND_OUTPUT,
         "command execution should succeed with output {ALLOWED_COMMAND_OUTPUT:?}",
     );
 
     // test `RANDOM_COMMAND_LABEL` command (not in allowlist)
     println!("Executing command {RANDOM_COMMAND_LABEL:?} (not in allowlist)");
-    let resp = socket.execute_blocking(serial, RANDOM_COMMAND_LABEL.to_owned(), None)?;
-    println!("Got {resp:?}");
-    let (status, output) = match_and_extract!(
-        "Response::Result",
-        resp,
-        packet_models::Response::Result { status, output, .. },
-        (status, output)
-    )?;
+    let (status, output) = socket.execute_blocking(serial, RANDOM_COMMAND_LABEL.to_owned())?;
+    println!("Got {output:?}");
     assert!(
-        status == packet_models::ResultStatus::Failure
+        status == packet_models::ExecStatus::Failure
             && output == format!("{RANDOM_COMMAND_LABEL:?} is not an allowed command"),
         "command execution should fail due to allowlist",
     );
@@ -272,85 +247,25 @@ fn command_handling() -> Result<()> {
     // test serialized command execution
     println!("Executing command {COUNT_COMMAND_LABEL:?} twice");
     let st1 = Instant::now();
-    let r1 = socket.execute(serial, COUNT_COMMAND_LABEL.to_owned(), None)?;
+    let r1 = socket.execute(serial, COUNT_COMMAND_LABEL.to_owned())?;
     let st2 = Instant::now();
-    let r2 = socket.execute(serial, COUNT_COMMAND_LABEL.to_owned(), None)?;
-    let resp1 = r1.recv_timeout(COUNT_SLEEP_INTERVAL * 2).map_err(|_| {
+    let r2 = socket.execute(serial, COUNT_COMMAND_LABEL.to_owned())?;
+    let (s1, p1) = r1.recv_timeout(COUNT_SLEEP_INTERVAL * 2).map_err(|_| {
         anyhow!("client did not receive node response for first command within time limit")
     })?;
-    println!("Got {resp1:?}  in {}ms", (Instant::now() - st1).as_millis());
-    let resp2 = r2.recv_timeout(COUNT_SLEEP_INTERVAL * 2).map_err(|_| {
+    println!("Got {p1:?} in {}ms", (Instant::now() - st1).as_millis());
+    assert!(
+        s1 == packet_models::ExecStatus::Pending,
+        "should receive pending response from node, got: {s1:?}"
+    );
+    let (s2, p2) = r2.recv_timeout(COUNT_SLEEP_INTERVAL * 2).map_err(|_| {
         anyhow!("client did not receive node response for second command within time limit")
     })?;
-    println!("Got {resp2:?}  in {}ms", (Instant::now() - st2).as_millis());
-    let status1 = match_and_extract!(
-        "Response::ResultStream",
-        resp1,
-        packet_models::Response::ResultStream { status, .. },
-        status
-    )?;
+    println!("Got {p2:?} in {}ms", (Instant::now() - st2).as_millis());
     assert!(
-        status1 == packet_models::ResultStatus::Pending,
-        "should receive pending response from node, got: {resp1:?}"
+        s2 == packet_models::ExecStatus::Pending,
+        "should receive pending response from node, got: {s2:?}"
     );
-    let status2 = match_and_extract!(
-        "Response::ResultStream",
-        resp2,
-        packet_models::Response::ResultStream { status, .. },
-        status
-    )?;
-    assert!(
-        status2 == packet_models::ResultStatus::Pending,
-        "should receive pending response from node, got: {resp2:?}"
-    );
-
-    // test non-serialized command not blocking serialized command execution
-    println!("Executing NodeState (non-serialized) and command {COUNT_COMMAND_LABEL:?}");
-    let first_non_serialized_time = SystemTime::now();
-    socket.request(hub_models::ClientCommand::RawCommand {
-        node_serial: serial,
-        command: packet_models::Request::NodeState,
-        expire_time: None,
-    })?; // response is only sent after NODE_STATE_DELAY
-    let st = Instant::now();
-    let rx = socket.execute(serial, COUNT_COMMAND_LABEL.to_owned(), None)?;
-    let resp = rx.recv_timeout(COUNT_SLEEP_INTERVAL * 2).map_err(|_| {
-        anyhow!("client did not receive node response for serialized command within time limit")
-    })?;
-    println!("Got {resp:?} in {}ms", (Instant::now() - st).as_millis());
-    let status = match_and_extract!(
-        "Response::ResultStream",
-        resp,
-        packet_models::Response::ResultStream { status, .. },
-        status
-    )?;
-    assert!(
-        status == packet_models::ResultStatus::Pending,
-        "should receive pending response from node, got: {resp:?}"
-    );
-
-    // test serialized command should be queued and then expired
-    // note: this second serialized command would be processed when first is done
-    let rx = socket.request(hub_models::ClientCommand::RawCommand {
-        node_serial: serial,
-        command: packet_models::Request::NodeState,
-        expire_time: Some(first_non_serialized_time + NODE_STATE_DELAY / 2),
-    })?;
-    let (ok, wait_time, _) = utils::wait::wait_recv(
-        rx,
-        |resp| {
-            matches!(
-                resp,
-                hub_models::ClientResponse::RawResponse(packet_models::Response::CommandExpired)
-            )
-        },
-        NODE_STATE_DELAY * 2,
-    )?;
-    assert!(
-        ok,
-        "client did not receive CommandExpired within time limit"
-    );
-    println!("Got CommandExpired in {}ms", wait_time.as_millis());
 
     Ok(())
 }
@@ -388,25 +303,20 @@ fn disconnect_handling() -> Result<()> {
     // spawn hub and node
     println!("Spawning hub and node daemons");
     let (mut child_hub, mut child_node) = utils::spawn_pair(&config, &socket, None)?;
-    let nodes = socket.list_nodes()?;
+    let nodes = socket.list_nodes(None)?;
     let node_serial = nodes.first().unwrap().serial;
 
     // test client disconnect during command execution
     println!("Executing command {COMMAND_LABEL:?}");
     let mut s = client_utils::ClientSocket::from_path(socket_path.clone())?;
-    let rx = s.execute(node_serial, COMMAND_LABEL.to_owned(), None)?;
-    let resp = rx.recv_timeout(COUNT_SLEEP_INTERVAL * 2).map_err(|_| {
+    let rx = s.execute(node_serial, COMMAND_LABEL.to_owned())?;
+    let (status, payload) = rx.recv_timeout(COUNT_SLEEP_INTERVAL * 2).map_err(|_| {
         anyhow!("client did not receive node response for command within time limit")
     })?;
-    let status = match_and_extract!(
-        "Response::ResultStream",
-        resp,
-        packet_models::Response::ResultStream { status, .. },
-        status
-    )?;
+    println!("Got {payload:?}");
     assert!(
-        status == packet_models::ResultStatus::Pending,
-        "should receive pending response from node, got: {resp:?}"
+        status == packet_models::ExecStatus::Pending,
+        "should receive pending response from node, got: {status:?}"
     );
 
     println!("Closing client socket");
@@ -414,7 +324,7 @@ fn disconnect_handling() -> Result<()> {
     s.wait(); // `wait` should be fast b/c node is sending lots of results back
     child_hub.wait_for_client_disconnect()?;
     child_hub.wait_for(
-        "Response::ResultStream",
+        "Message::ExecUpdate",
         COUNT_SLEEP_INTERVAL * 2,
         anyhow!(
             "client disconnected too late; no new response from node is received; test is invalidated (so try again)"
@@ -438,19 +348,14 @@ fn disconnect_handling() -> Result<()> {
 
     // test node disconnect during command execution
     println!("Executing command {COMMAND_LABEL:?}");
-    let rx = socket.execute(node_serial, COMMAND_LABEL.to_owned(), None)?;
-    let resp = rx
+    let rx = socket.execute(node_serial, COMMAND_LABEL.to_owned())?;
+    let (status, payload) = rx
         .recv_timeout(COUNT_SLEEP_INTERVAL * 2)
         .map_err(|_| anyhow!("client did not receive node response within time limit"))?;
-    let status = match_and_extract!(
-        "Response::ResultStream",
-        resp,
-        packet_models::Response::ResultStream { status, .. },
-        status
-    )?;
+    println!("Got {payload:?}");
     assert!(
-        status == packet_models::ResultStatus::Pending,
-        "should receive pending response from node, got: {resp:?}"
+        status == packet_models::ExecStatus::Pending,
+        "should receive pending response from node, got: {status:?}"
     );
 
     println!("Killing node");
@@ -458,7 +363,7 @@ fn disconnect_handling() -> Result<()> {
 
     let (ok, wait_time, _) = utils::wait::wait_recv(
         rx,
-        |resp| matches!(resp, packet_models::Response::NodeDisconnected),
+        |(status, _)| *status == packet_models::ExecStatus::Disconnected,
         COUNT_SLEEP_INTERVAL * 2,
     )?;
     assert!(
@@ -528,7 +433,7 @@ fn timeout_handling() -> Result<()> {
     child_node.wait_for_node_up()?;
 
     // node should be connected, but does not communicate with hub after handshake
-    let nodes = socket.list_nodes()?;
+    let nodes = socket.list_nodes(None)?;
     assert!(
         nodes.len() == 1 && nodes.first().unwrap().connected,
         "exactly one connected node should be in list: {nodes:?}"

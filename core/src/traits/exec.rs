@@ -6,27 +6,6 @@ use std::process::{self, ExitStatus, Stdio};
 use std::thread;
 use std::time::Duration;
 
-pub struct ExecResult {
-    pub timeout_kill: bool,
-    pub status: ExitStatus,
-    pub output: String,
-}
-
-impl fmt::Display for ExecResult {
-    fn fmt(&self, f: &mut fmt::Formatter) -> fmt::Result {
-        if self.status.success() {
-            write!(f, "success: {}", self.output)
-        } else if self.timeout_kill {
-            write!(f, "timeout")
-        } else if let Some(code) = self.status.code() {
-            write!(f, "failed with code {}\n{}", code, self.output)
-        } else {
-            // killed by signal
-            write!(f, "killed by {}\n{}", self.status, self.output)
-        }
-    }
-}
-
 pub struct WaitResult {
     pub timeout_kill: bool,
     pub status: ExitStatus,
@@ -48,10 +27,10 @@ impl fmt::Display for WaitResult {
 }
 
 pub trait CommandExec {
-    /// Spawns child and returns raw data for streaming. Timeout is not handled.
+    /// Spawns child and returns raw handler for streaming output, without handling timeout.
     fn stream(self) -> Result<(process::Child, PipeReader), String>;
-    /// Spawns child, waits for output with optional timeout, and returns output.
-    fn run(self, timeout: Option<Duration>) -> Result<ExecResult, String>;
+    /// Spawns child, waits for exit with optional timeout, and returns output and wait result.
+    fn run(self, timeout: Option<Duration>) -> Result<(String, WaitResult), String>;
 }
 
 pub trait ChildWait {
@@ -96,7 +75,7 @@ impl CommandExec for process::Command {
     ///
     /// Note: If child is timeout-killed, then result is an Ok. Error is only used when there is an error
     /// executing the command (rather than, the command does not complete successfully).
-    fn run(self, timeout: Option<Duration>) -> Result<ExecResult, String> {
+    fn run(self, timeout: Option<Duration>) -> Result<(String, WaitResult), String> {
         let (mut child, mut reader) = self.stream()?;
 
         let t = thread::spawn(move || -> Result<String, String> {
@@ -107,17 +86,10 @@ impl CommandExec for process::Command {
             Ok(buf.trim().to_owned())
         });
 
-        let WaitResult {
-            timeout_kill,
-            status,
-        } = ChildWait::wait_timeout(&mut child, timeout).map_err(|e| format!("{e}"))?;
-
+        let wait_result =
+            ChildWait::wait_timeout(&mut child, timeout).map_err(|e| format!("{e}"))?;
         let output = t.join().unwrap()?;
-        Ok(ExecResult {
-            timeout_kill,
-            status,
-            output,
-        })
+        Ok((output, wait_result))
     }
 }
 

@@ -39,7 +39,7 @@ fn stress_test() -> Result<()> {
     )?;
 
     // test list nodes
-    let nodes = socket.list_nodes()?;
+    let nodes = socket.list_nodes(None)?;
     assert!(
         nodes.len() == NODE_COUNT && nodes.iter().all(|node| node.connected),
         "{NODE_COUNT} nodes should be connected to hub: got {} nodes and {} connected",
@@ -55,10 +55,10 @@ fn stress_test() -> Result<()> {
 
     // wait for all nodes to disconnect
     let (ok, wait_time, nodes) = utils::wait::wait_cond(
-        socket.list_nodes()?,
+        socket.list_nodes(None)?,
         |nodes| !nodes.iter().any(|node| node.connected),
         |nodes| {
-            *nodes = socket.list_nodes()?;
+            *nodes = socket.list_nodes(None)?;
             Ok(())
         },
         DISCONNECT_TIMEOUT,

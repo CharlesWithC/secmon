@@ -11,8 +11,6 @@ pub struct FaultConfig {
     pub node_stall: Option<bool>,
     /// Hangs node indefinitely immediately after completing protocol handshake with hub.
     pub node_silence: Option<bool>,
-    /// Delays response to `Request::NodeState` by the given duration (in seconds).
-    pub node_state_delay: Option<u64>,
 }
 
 /// Macro for getting fault config.
@@ -46,7 +44,6 @@ pub fn parse_fault_config() -> Result<()> {
 
     parse_one!("FAULT_NODE_STALL", node_stall);
     parse_one!("FAULT_NODE_SILENCE", node_silence);
-    parse_one!("FAULT_NODE_STATE_DELAY", node_state_delay);
 
     assert!(
         FAULT_CONFIG.set(fault_config).is_ok(),

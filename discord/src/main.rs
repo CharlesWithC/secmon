@@ -76,7 +76,7 @@ fn main() {
             let rx = sub_socket.subscribe()?;
             loop {
                 let (serial, data) = rx.recv()?;
-                let nodes = req_socket.find_nodes(serial.to_string())?;
+                let nodes = req_socket.list_nodes(Some(serial.to_string()))?;
                 match nodes.iter().find(|node| node.serial == serial) {
                     None => eprintln!("Unable to identify node by serial {serial}"),
                     Some(node) => {

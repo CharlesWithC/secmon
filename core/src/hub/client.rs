@@ -3,25 +3,22 @@ use chrono::DateTime;
 use chrono::offset::Local;
 use colored::Colorize;
 use std::os::unix::net::UnixStream;
-use std::time::{Duration, SystemTime};
 
 use secmon::config::{CONFIG, get_config};
 use secmon::logging::vprintln;
-use secmon::models::hub::{ClientCommand, ClientResponse, Node};
+use secmon::models::hub::{ClientRequest, ClientResponse, ClientResponseError, Node};
 use secmon::models::node::NodeDataError;
-use secmon::models::packet::{Request, Response, ResultStatus};
+use secmon::models::packet::{ExecPayload, ExecStatus, ExecUpdatePayload};
 use secmon::traits::iosered::IOSerialized;
 
 macro_rules! match_extract {
     ( $response:expr, $pattern:pat, $return:expr ) => {
         match $response {
             $pattern => $return,
-            ClientResponse::NodeNotFound => {
-                bail!("Error: Node not found (likely pruned after disconnect grace period)");
-            }
-            ClientResponse::Error(e) => {
-                bail!("Error: {}", e);
-            }
+            ClientResponse::Error(err) => match err {
+                ClientResponseError::NodeNotFound => bail!("Error: Node not found"),
+                ClientResponseError::Generic(err) => bail!("Error: {err}"),
+            },
             _ => {
                 bail!("Invalid hub daemon response: {}", $response);
             }
@@ -45,7 +42,7 @@ fn print_node(node: &Node) {
         println!("  {}: {}", "group".bold(), group);
     };
     println!("  {}: {}", "address".bold(), node.address);
-    let last_state_update_dt: DateTime<Local> = node.last_state_update.into();
+    let last_state_update_dt: DateTime<Local> = node.last_update.into();
     println!(
         "  {}: {}",
         "last state update".bold(),
@@ -61,8 +58,8 @@ fn print_node(node: &Node) {
                 NodeDataError::NotMonitored => {
                     vprintln!("\n{}: NotMonitored", $attr.yellow().bold())
                 }
-                NodeDataError::Message(msg) => {
-                    println!("\n{}: {msg}", $attr.yellow().bold())
+                NodeDataError::Generic(err) => {
+                    println!("\n{}: {err}", $attr.yellow().bold())
                 }
             }
         };
@@ -115,86 +112,55 @@ fn print_node(node: &Node) {
 }
 
 /// Executes command on a specific node and streams result.
-fn exec_command(stream: &mut UnixStream, node: &Node, command: Request) -> Result<()> {
-    let wait_timeout = get_config!(client).node_wait_timeout;
-    let expire_time = match wait_timeout {
-        0 => None,
-        _ => Some(SystemTime::now() + Duration::from_secs(wait_timeout)),
-    };
-
+fn exec_command(stream: &mut UnixStream, node: &Node, payload: ExecPayload) -> Result<()> {
     println!(
         "{} ({})",
         node.address.to_string().bold().cyan(),
         node.hostname.bold().cyan()
     );
-    stream.write(&ClientCommand::RawCommand {
+    stream.write(&ClientRequest::NodeExecute {
         node_serial: node.serial,
-        command,
-        expire_time,
+        payload,
     })?;
 
     loop {
-        let result = stream.read::<ClientResponse>();
+        let resp = stream.read::<ClientResponse>()?;
 
-        if matches!(result, Ok(ClientResponse::KeepAlive)) {
+        if matches!(resp, ClientResponse::KeepAlive) {
             continue;
         }
 
-        match result {
-            Ok(resp) => {
-                let raw_resp =
-                    match_extract!(resp, ClientResponse::RawResponse(raw_resp), raw_resp);
-                // use centralized streaming response detection to ensure consistency
-                let is_streaming = secmon::utils::is_streaming_response(&raw_resp);
-                match raw_resp {
-                    Response::ResultStream {
-                        serial: _, // serial only applies to hub-node
-                        status,
-                        line,
-                    } => match status {
-                        ResultStatus::Pending => {
-                            println!("{line}");
-                        }
-                        ResultStatus::Timeout => {
-                            println!("{}: {}", "Done".bold(), "Timeout (Exec)".yellow().bold());
-                        }
-                        ResultStatus::Success => {
-                            println!("{}: {}", "Done".bold(), "Success".green().bold());
-                        }
-                        ResultStatus::Failure => {
-                            println!("{line}");
-                            println!("{}: {}", "Done".bold(), "Failure".red().bold());
-                        }
-                    },
-                    Response::Result {
-                        serial: _, // serial only applies to hub-node
-                        status: _,
-                        output,
-                    } => {
-                        println!("{output}");
-                        println!("{}: {}", "Done".bold(), "Generic Failure".red().bold());
-                    }
-                    Response::CommandExpired => {
-                        println!("{}: {}", "Done".bold(), "Timeout (Wait)".red().bold());
-                    }
-                    Response::NodeDisconnected => {
-                        println!("{}: {}", "Done".bold(), "Node disconnected".red().bold());
-                    }
-                    _ => {
-                        // return immediately on invalid response
-                        eprintln!("Invalid node response: {raw_resp}");
-                        return Ok(());
-                    }
-                }
-                if !is_streaming {
-                    return Ok(());
-                }
+        let (status, payload) = match_extract!(
+            resp,
+            ClientResponse::NodeExecUpdate { status, payload },
+            (status, payload)
+        );
+
+        if let Some(output) = payload {
+            match output {
+                ExecUpdatePayload::Line(..) => println!("{output}"),
+                _ => println!("{}", format!("{output}").yellow().bold()),
             }
-            Err(e) if e.kind() == std::io::ErrorKind::WouldBlock => {
-                println!("{}: {}", "Done".bold(), "Timeout (Wait)".yellow().bold());
-                return Ok(());
+        }
+
+        match status {
+            ExecStatus::Pending => {}
+            ExecStatus::Timeout => {
+                println!("{}: {}", "Done".bold(), "Timeout (Exec)".yellow().bold());
             }
-            Err(e) => Err(e)?,
+            ExecStatus::Success => {
+                println!("{}: {}", "Done".bold(), "Success".green().bold());
+            }
+            ExecStatus::Failure => {
+                println!("{}: {}", "Done".bold(), "Failure".red().bold());
+            }
+            ExecStatus::Disconnected => {
+                println!("{}: {}", "Done".bold(), "Node disconnected".red().bold());
+            }
+        };
+
+        if status != ExecStatus::Pending {
+            return Ok(());
         }
     }
 }
@@ -205,7 +171,7 @@ fn exec_command(stream: &mut UnixStream, node: &Node, command: Request) -> Resul
 pub fn main(command: String, stream: &mut UnixStream) -> Result<()> {
     match command.split_whitespace().collect::<Vec<_>>().as_slice() {
         ["subscribe"] => {
-            stream.write(&ClientCommand::Subscribe)?;
+            stream.write(&ClientRequest::Subscribe)?;
             loop {
                 let resp = stream.read::<ClientResponse>()?;
 
@@ -219,20 +185,16 @@ pub fn main(command: String, stream: &mut UnixStream) -> Result<()> {
         // note: label may be empty; that indicates listing nodes
         [query @ ("-" | _), label @ ..] => {
             if query == &"-" {
-                stream.write(&ClientCommand::ListNodes)?;
+                stream.write(&ClientRequest::ListNodes { query: None })?;
             } else {
-                stream.write(&ClientCommand::FindNodes {
-                    query: (*query).to_owned(),
+                stream.write(&ClientRequest::ListNodes {
+                    query: Some((*query).to_owned()),
                 })?;
             }
 
-            let command = match label.is_empty() {
+            let payload = match label.is_empty() {
                 true => None,
-                false => Some(Request::Execute {
-                    serial: 0, // remote shall replace this serial
-                    command_label: label.join(" "),
-                    stream: true,
-                }),
+                false => Some(ExecPayload::Label(label.join(" "))),
             };
 
             let resp = stream.read::<ClientResponse>()?;
@@ -249,7 +211,7 @@ pub fn main(command: String, stream: &mut UnixStream) -> Result<()> {
                 if i != 0 {
                     println!();
                 }
-                match command {
+                match payload {
                     None => print_node(&node),
                     Some(ref command) => exec_command(stream, &node, command.clone())?,
                 }

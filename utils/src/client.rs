@@ -1,27 +1,29 @@
-use anyhow::{Result, bail};
+use anyhow::{Result, anyhow, bail};
 use crossbeam_channel::{Receiver, unbounded};
 use secmon::models::node::NodeUpdate;
 use std::os::unix::net::UnixStream;
 use std::sync::{Arc, Mutex};
 use std::thread;
-use std::time::SystemTime;
 
-use secmon::models::hub::{ClientCommand, ClientResponse, Node, UNIX_KEEPALIVE_INTERVAL};
-use secmon::models::packet::{Request, Response};
+use secmon::models::hub::{
+    ClientRequest, ClientResponse, ClientResponseError, Node, UNIX_KEEPALIVE_INTERVAL,
+};
+use secmon::models::packet::{ExecPayload, ExecStatus, ExecUpdatePayload};
 use secmon::traits::iosered::IOSerialized;
-use secmon::utils::{get_socket_path, is_streaming_response};
+use secmon::utils::get_socket_path;
 
 /// Macro to match pattern and extract values from `ClientResponse`.
 macro_rules! match_and_extract {
     ( $action:expr, $response:expr, $pattern:pat, $return:expr ) => {
         match $response {
             $pattern => Ok($return),
-            ClientResponse::NodeNotFound => Err(anyhow::anyhow!(
-                "Unable to {}: Node not found (likely pruned after disconnect grace period)",
-                $action
-            )),
-            ClientResponse::Error(e) => Err(anyhow::anyhow!("Unable to {}: {}", $action, e)),
-            _ => Err(anyhow::anyhow!(
+            ClientResponse::Error(err) => match err {
+                ClientResponseError::NodeNotFound => {
+                    Err(anyhow!("Unable to {}: Node not found", $action))
+                }
+                ClientResponseError::Generic(err) => Err(anyhow!("Unable to {}: {}", $action, err)),
+            },
+            _ => Err(anyhow!(
                 "Unable to {}: Invalid hub daemon response: {}",
                 $action,
                 $response
@@ -79,7 +81,7 @@ impl ClientSocket {
     /// stream is locked until hub completes the request. Use `.shutdown()` to close the socket.
     ///
     /// Note: When calling this method directly, `KeepAlive` responses shall be ignored.
-    pub fn request(&self, command: ClientCommand) -> Result<Receiver<ClientResponse>> {
+    pub fn request(&self, command: ClientRequest) -> Result<Receiver<ClientResponse>> {
         let (tx, rx) = unbounded::<ClientResponse>();
 
         let stream = self.stream.clone();
@@ -104,17 +106,17 @@ impl ClientSocket {
                     bail!("Request aborted: Socket pending shutdown");
                 }
 
-                let is_streaming = match resp {
-                    ClientResponse::RawResponse(ref resp) => is_streaming_response(resp),
-                    ClientResponse::NodeUpdate { .. } => true,
-                    ClientResponse::KeepAlive => true,
-                    _ => false,
+                let done = match resp {
+                    ClientResponse::NodeExecUpdate { status, .. } => status != ExecStatus::Pending,
+                    ClientResponse::NodeUpdate { .. } => false,
+                    ClientResponse::KeepAlive => false,
+                    _ => true,
                 };
 
                 // ignore channel error so we don't release socket mid-execution
                 let _ = tx.send(resp);
 
-                if !is_streaming {
+                if done {
                     return Ok(());
                 };
             }
@@ -128,7 +130,7 @@ impl ClientSocket {
     /// Note: If `command` triggers response streaming, then all response packets except
     /// the first one will be discarded. The socket will be locked until the request
     /// is completed to avoid data corruption.
-    pub fn request_blocking(&self, command: ClientCommand) -> Result<ClientResponse> {
+    pub fn request_blocking(&self, command: ClientRequest) -> Result<ClientResponse> {
         let rx = self.request(command)?;
         Ok(rx.recv()?)
     }
@@ -137,7 +139,7 @@ impl ClientSocket {
     ///
     /// Returns `Receiver<(serial: u32, NodeUpdate)>`.
     pub fn subscribe(&self) -> Result<Receiver<(u32, NodeUpdate)>> {
-        let raw_rx = self.request(ClientCommand::Subscribe)?;
+        let raw_rx = self.request(ClientRequest::Subscribe)?;
 
         // thread to unpack `ClientResponse::NodeUpdate`
         let (tx, rx) = unbounded::<(u32, NodeUpdate)>();
@@ -159,48 +161,35 @@ impl ClientSocket {
         Ok(rx)
     }
 
-    /// Returns all nodes connected to hub.
-    pub fn list_nodes(&self) -> Result<Vec<Node>> {
-        let resp = self.request_blocking(ClientCommand::ListNodes)?;
+    /// Returns list of nodes identified by `query`, or all nodes if `query` is `None`.
+    pub fn list_nodes(&self, query: Option<String>) -> Result<Vec<Node>> {
+        let resp = self.request_blocking(ClientRequest::ListNodes { query })?;
         let nodes = match_and_extract!("list nodes", resp, ClientResponse::Nodes(nodes), nodes)?;
         Ok(nodes)
     }
 
-    /// Returns list of nodes identified by `query`.
-    pub fn find_nodes(&self, query: String) -> Result<Vec<Node>> {
-        let resp = self.request_blocking(ClientCommand::FindNodes { query })?;
-        let nodes = match_and_extract!("find nodes", resp, ClientResponse::Nodes(nodes), nodes)?;
-        Ok(nodes)
-    }
-
-    /// Executes `command_label` on node identified by `serial` with response streaming.
+    /// Executes `command_label` on node identified by `serial`.
     ///
-    /// Returns `Receiver<Response>` that yields response until request is completed.
+    /// Returns `Receiver<(status, Option<payload>)>` that yields response until request is completed.
     pub fn execute(
         &self,
-        serial: u32,
+        node_serial: u32,
         command_label: String,
-        expire_time: Option<SystemTime>,
-    ) -> Result<Receiver<Response>> {
-        let raw_rx = self.request(ClientCommand::RawCommand {
-            node_serial: serial,
-            command: Request::Execute {
-                serial,
-                command_label,
-                stream: true,
-            },
-            expire_time,
+    ) -> Result<Receiver<(ExecStatus, Option<ExecUpdatePayload>)>> {
+        let raw_rx = self.request(ClientRequest::NodeExecute {
+            node_serial,
+            payload: ExecPayload::Label(command_label),
         })?;
 
         // thread to unpack `ClientResponse::RawResponse`
-        let (tx, rx) = unbounded::<Response>();
+        let (tx, rx) = unbounded::<(ExecStatus, Option<ExecUpdatePayload>)>();
         thread::spawn(move || -> Result<()> {
             loop {
                 let raw_resp = raw_rx.recv()?;
                 match raw_resp {
                     ClientResponse::KeepAlive => {}
-                    ClientResponse::RawResponse(resp) => {
-                        let _ = tx.send(resp);
+                    ClientResponse::NodeExecUpdate { status, payload } => {
+                        let _ = tx.send((status, payload));
                     }
                     _ => {
                         eprintln!("Invalid node response: {raw_resp:?}");
@@ -212,40 +201,29 @@ impl ClientSocket {
         Ok(rx)
     }
 
-    /// Executes `command` on node identified by `serial` without response streaming.
+    /// Executes `command` on node identified by `serial`.
     ///
-    /// Returns `Response` that contains the complete response.
+    /// Returns `(status, output)` with combined string payload, discarding none-string payload.
     pub fn execute_blocking(
         &self,
         serial: u32,
         command_label: String,
-        expire_time: Option<SystemTime>,
-    ) -> Result<Response> {
-        let rx = self.request(ClientCommand::RawCommand {
-            node_serial: serial,
-            command: Request::Execute {
-                serial,
-                command_label,
-                stream: false,
-            },
-            expire_time,
-        })?;
+    ) -> Result<(ExecStatus, String)> {
+        let mut output: String = String::new();
+        let rx = self.execute(serial, command_label)?;
 
         loop {
-            let resp = rx.recv()?;
+            let (status, payload) = rx.recv()?;
 
-            if matches!(resp, ClientResponse::KeepAlive) {
-                continue;
+            if let Some(ExecUpdatePayload::Line(s)) = payload {
+                output += s.as_str();
+                output += "\n";
             }
 
-            let response = match_and_extract!(
-                "execute",
-                resp,
-                ClientResponse::RawResponse(response),
-                response
-            )?;
-
-            return Ok(response);
+            if status != ExecStatus::Pending {
+                // remove trailing \n
+                return Ok((status, output[..output.len() - 1].to_owned()));
+            }
         }
     }
 }

@@ -16,7 +16,6 @@ use crate::config::{ClientConfig, NodeOrderKey};
 use crate::crypto::{Key, NOISE_KEYLEN, NOISE_PATTERN};
 use crate::logging::vprintln;
 use crate::models::hub::Node;
-use crate::models::packet::{Response, ResultStatus};
 
 static UNIX_SOCKET_PATH: OnceLock<String> = OnceLock::new();
 
@@ -102,25 +101,6 @@ pub fn get_socket_path() -> String {
             0 => "/run/secmon.sock".to_owned(),
             uid => format!("/run/user/{uid}/secmon.sock"),
         })
-}
-
-/// Returns whether a hub-node response is a partial response that will have subsequent streaming response.
-pub fn is_streaming_response(response: &Response) -> bool {
-    // we don't use catch-all to ensure this method is updated when a new response is added
-    match response {
-        Response::ResultStream {
-            status: ResultStatus::Pending,
-            ..
-        } => true,
-        Response::ResultStream { .. }
-        | Response::KeepAlive
-        | Response::Connect { .. }
-        | Response::NodeState(_)
-        | Response::NodeUpdate(_)
-        | Response::Result { .. }
-        | Response::CommandExpired
-        | Response::NodeDisconnected => false,
-    }
 }
 
 /// Spawns a thread to check if anything is sent over `channel` within `timeout`.

@@ -1,6 +1,7 @@
 use anyhow::{Result, anyhow};
 use crossbeam_channel::Sender;
 use std::io::{BufRead, BufReader, Read};
+use std::os::unix::process::ExitStatusExt;
 use std::process;
 use std::sync::{Arc, Mutex};
 use std::thread;
@@ -8,156 +9,27 @@ use std::time::Duration;
 
 use secmon::config::{CONFIG, NodeResource, get_config};
 use secmon::models::node::{NodeDataError, NodeStateMutex, NodeUpdate};
-use secmon::models::packet::{Request, Response, ResultStatus};
-use secmon::traits::exec::{ChildWait, CommandExec, ExecResult};
+use secmon::models::packet::{ExecPayload, ExecStatus, ExecUpdate, ExecUpdatePayload, Message};
+use secmon::traits::exec::{ChildWait, CommandExec};
 
-/// Handles raw command execution.
-fn handle_exec_command(
-    sw_s: &Sender<Response>,
+/// Helper function to construct and send `ExecUpdate` with string payload.
+pub fn send_exec_update(
+    sw_s: &Sender<Message>,
     serial: u32,
-    command: process::Command,
-    stream: bool,
+    status: ExecStatus,
+    output: Option<String>,
 ) -> Result<()> {
-    let node_config = get_config!(node);
-
-    let timeout = match node_config.command_execute_timeout {
-        0 => None,
-        sec => Some(Duration::from_secs(sec)),
-    };
-
-    if !stream {
-        // `command.run` nicely abstracts child process and timeout handling
-        let result = command.run(timeout);
-        sw_s.send(match result {
-            Ok(output) => match output {
-                ExecResult {
-                    timeout_kill: true,
-                    status: _,
-                    output,
-                } => Response::Result {
-                    serial,
-                    status: ResultStatus::Timeout,
-                    output,
-                },
-                ExecResult {
-                    timeout_kill: false,
-                    status,
-                    output,
-                } if status.success() => Response::Result {
-                    serial,
-                    status: ResultStatus::Success,
-                    output,
-                },
-                ExecResult {
-                    timeout_kill: false,
-                    status: _,
-                    output,
-                } => Response::Result {
-                    serial,
-                    status: ResultStatus::Failure,
-                    output,
-                },
-            },
-            Err(error) => Response::Result {
-                serial,
-                status: ResultStatus::Failure,
-                output: error,
-            },
-        })?;
-    } else {
-        macro_rules! stream_failure {
-            ( $sw_s:expr, $err:expr ) => {{
-                sw_s.send(Response::ResultStream {
-                    serial,
-                    status: ResultStatus::Pending,
-                    line: $err,
-                })?;
-                sw_s.send(Response::ResultStream {
-                    serial,
-                    status: ResultStatus::Failure,
-                    line: String::from(""),
-                })?;
-            }};
-        }
-
-        match command.stream() {
-            Ok((mut child, reader)) => {
-                // we handle child process and reader in the raw way for streaming
-                // thread is used to read output so we can wait for child (possibly with timeout)
-                // the architecture is highly similar to `command.run`
-                let t_sw_s = sw_s.clone();
-                let t = thread::spawn(move || -> Result<()> {
-                    let buf_reader = BufReader::new(reader);
-
-                    for line in buf_reader.lines().map_while(Result::ok) {
-                        t_sw_s.send(Response::ResultStream {
-                            serial,
-                            status: ResultStatus::Pending,
-                            line,
-                        })?;
-                    }
-
-                    Ok(())
-                });
-
-                let result = child.wait_timeout(timeout);
-
-                // note: it is possible that stream breaks before child exits, such as
-                //       when the connection is broken; we still wait for child to finish
-
-                t.join().unwrap()?; // wait for thread to complete
-
-                match result {
-                    Ok(result) => match result.timeout_kill {
-                        true => sw_s.send(Response::ResultStream {
-                            serial,
-                            status: ResultStatus::Timeout,
-                            line: String::from(""),
-                        })?,
-                        false => sw_s.send(Response::ResultStream {
-                            serial,
-                            status: match result.status.success() {
-                                true => ResultStatus::Success,
-                                false => ResultStatus::Failure,
-                            },
-                            line: format!("{result}"),
-                        })?,
-                    },
-                    Err(e) => {
-                        stream_failure!(sw_s, format!("{e}"));
-                    }
-                }
-            }
-            Err(e) => stream_failure!(sw_s, e.to_string()),
-        }
-    }
-    Ok(())
+    Ok(sw_s.send(Message::ExecUpdate(ExecUpdate {
+        serial,
+        status,
+        payload: output.map(ExecUpdatePayload::Line),
+    }))?)
 }
 
-/// Handles command from hub.
-pub fn handle_command(
-    sw_s: &Sender<Response>,
-    command: &Request,
-    node_state_mutex: &NodeStateMutex,
-) -> Result<()> {
-    match command {
-        Request::NodeState => {
-            let node_state = node_state_mutex.lock().unwrap().clone();
-            let sw_s = sw_s.clone();
-            thread::spawn(move || -> Result<()> {
-                #[cfg(feature = "fault-injection")]
-                crate::fault::get_fault_config!(node_state_delay)
-                    .inspect(|delay| thread::sleep(Duration::from_secs(*delay)));
-
-                sw_s.send(Response::NodeState(node_state))?;
-                Ok(())
-            });
-        }
-        &Request::Execute {
-            serial,
-            ref command_label,
-            stream,
-        } => {
+/// Handles `Execute` request from hub and yields response to `sw_s`.
+pub fn handle_execute(sw_s: &Sender<Message>, serial: u32, payload: ExecPayload) -> Result<()> {
+    match payload {
+        ExecPayload::Label(ref command_label) => {
             let node_config = get_config!(node);
             match node_config.command_allowlist.get(command_label) {
                 Some(command) => match shlex::split(command.as_str()) {
@@ -166,27 +38,87 @@ pub fn handle_command(
                         command.args(parts[1..].to_vec());
 
                         let sw_s = sw_s.clone();
-                        thread::spawn(move || handle_exec_command(&sw_s, serial, command, stream));
+                        thread::spawn(move || handle_raw_command(&sw_s, serial, command));
                         // we use channel to mux results into tcp stream, and serial to identify result
                     }
                     None => {
-                        sw_s.send(Response::Result {
+                        send_exec_update(
+                            sw_s,
                             serial,
-                            status: ResultStatus::Failure,
-                            output: format!("Failed to parse command for {command_label:?}"),
-                        })?;
+                            ExecStatus::Failure,
+                            Some(format!("Failed to parse command for {command_label:?}")),
+                        )?;
                     }
                 },
                 None => {
-                    sw_s.send(Response::Result {
+                    send_exec_update(
+                        sw_s,
                         serial,
-                        status: ResultStatus::Failure,
-                        output: format!("{command_label:?} is not an allowed command"),
-                    })?;
+                        ExecStatus::Failure,
+                        Some(format!("{command_label:?} is not an allowed command")),
+                    )?;
                 }
             }
         }
     };
+
+    Ok(())
+}
+
+/// Executes `command` and yields response to `sw_s`.
+fn handle_raw_command(
+    sw_s: &Sender<Message>,
+    serial: u32,
+    command: process::Command,
+) -> Result<()> {
+    let node_config = get_config!(node);
+
+    let timeout = match node_config.command_execute_timeout {
+        0 => None,
+        sec => Some(Duration::from_secs(sec)),
+    };
+
+    match command.stream() {
+        Ok((mut child, reader)) => {
+            // we handle child process and reader in the raw way for streaming
+            // thread is used to read output so we can wait for child (possibly with timeout)
+            let sw_s_t = sw_s.clone();
+            let t = thread::spawn(move || -> Result<()> {
+                let buf_reader = BufReader::new(reader);
+                for output in buf_reader.lines().map_while(Result::ok) {
+                    send_exec_update(&sw_s_t, serial, ExecStatus::Pending, Some(output))?;
+                }
+                Ok(())
+            });
+
+            // note: it is possible that stream breaks before child exits, such as
+            //       when the connection is broken; we still wait for child to finish
+            let result = child.wait_timeout(timeout);
+            t.join().unwrap()?; // wait for thread to complete
+
+            match result {
+                Ok(result) => match result.timeout_kill {
+                    true => send_exec_update(sw_s, serial, ExecStatus::Timeout, None)?,
+                    false if result.status.success() => {
+                        send_exec_update(sw_s, serial, ExecStatus::Success, None)?
+                    }
+                    _ => sw_s.send(Message::ExecUpdate(ExecUpdate {
+                        serial,
+                        status: ExecStatus::Failure,
+                        payload: result
+                            .status
+                            .code()
+                            .map(ExecUpdatePayload::ExitCode)
+                            .or(result.status.signal().map(ExecUpdatePayload::KillSignal)),
+                    }))?,
+                },
+                Err(e) => {
+                    send_exec_update(sw_s, serial, ExecStatus::Failure, Some(e.to_string()))?;
+                }
+            }
+        }
+        Err(e) => send_exec_update(sw_s, serial, ExecStatus::Failure, Some(e.to_string()))?,
+    }
 
     Ok(())
 }
@@ -214,7 +146,7 @@ pub fn update_node_state(node_state_mutex: &NodeStateMutex) -> (bool, NodeUpdate
                 match result {
                     // repack the result to use NodeStateError
                     Ok(result) => Ok(result),
-                    Err(e) => Err(NodeDataError::Message(e)),
+                    Err(e) => Err(NodeDataError::Generic(e)),
                 }
             } else {
                 Err(NodeDataError::NotMonitored)
@@ -267,7 +199,7 @@ macro_rules! wait_child {
 ///
 /// This is a blocking function and does not exit until child process is killed.
 fn run_journalctl(
-    sw_s: &Sender<Response>,
+    sw_s: &Sender<Message>,
     child_opt_mutex: &Arc<Mutex<Option<process::Child>>>,
 ) -> Result<()> {
     let node_config = get_config!(node);
@@ -280,11 +212,7 @@ fn run_journalctl(
         "short-iso",
         "-q", // stay quiet on warning message
     ]; // base args
-    if node_config
-        .resources
-        .iter()
-        .any(|s| matches!(s, NodeResource::Auth))
-    {
+    if node_config.resources.contains(&NodeResource::Auth) {
         args.extend([
             "-t",
             "sshd", // old sshd identifier
@@ -324,7 +252,7 @@ fn run_journalctl(
         // return early only if channel for sending `NodeUpdate` is closed
         match crate::node::data::parse_journalctl_log(line) {
             Ok(Some(log)) => {
-                let result = sw_s.send(Response::NodeUpdate(NodeUpdate {
+                let result = sw_s.send(Message::NodeUpdate(NodeUpdate {
                     sessions: None,
                     wg_peers: None,
                     auth_log: Some(Ok(log)),
@@ -336,10 +264,10 @@ fn run_journalctl(
             }
             Ok(None) => {}
             Err(e) => {
-                let result = sw_s.send(Response::NodeUpdate(NodeUpdate {
+                let result = sw_s.send(Message::NodeUpdate(NodeUpdate {
                     sessions: None,
                     wg_peers: None,
-                    auth_log: Some(Err(NodeDataError::Message(format!(
+                    auth_log: Some(Err(NodeDataError::Generic(format!(
                         "Error parsing journalctl output: {e}"
                     )))),
                     event: None,
@@ -359,10 +287,10 @@ fn run_journalctl(
         .read_to_string(&mut buf)
         .map_err(|e| anyhow!("Unable to process journalctl stderr: {e}"))?;
     if !buf.trim().is_empty() {
-        let _ = sw_s.send(Response::NodeUpdate(NodeUpdate {
+        let _ = sw_s.send(Message::NodeUpdate(NodeUpdate {
             sessions: None,
             wg_peers: None,
-            auth_log: Some(Err(NodeDataError::Message(format!(
+            auth_log: Some(Err(NodeDataError::Generic(format!(
                 "Error executing journalctl: {buf}"
             )))),
             event: None,
@@ -378,16 +306,16 @@ fn run_journalctl(
 ///
 /// This is a blocking function and does not exit until child process is killed.
 pub fn handle_journalctl(
-    sw_s: &Sender<Response>,
+    sw_s: &Sender<Message>,
     child_opt_mutex: &Arc<Mutex<Option<process::Child>>>,
 ) -> bool {
     match run_journalctl(sw_s, child_opt_mutex) {
         Ok(_) => true,
         Err(e) => {
-            let _ = sw_s.send(Response::NodeUpdate(NodeUpdate {
+            let _ = sw_s.send(Message::NodeUpdate(NodeUpdate {
                 sessions: None,
                 wg_peers: None,
-                auth_log: Some(Err(NodeDataError::Message(format!(
+                auth_log: Some(Err(NodeDataError::Generic(format!(
                     "Error processing journalctl data: {e:?}"
                 )))),
                 event: None,

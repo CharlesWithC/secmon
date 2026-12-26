@@ -2,6 +2,7 @@ use anyhow::{Result, anyhow, bail};
 use crossbeam_channel::{bounded, unbounded};
 use std::io::{Read, Write};
 use std::net::{Shutdown, TcpStream};
+use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, Mutex};
 use std::thread;
 use std::time::{Duration, SystemTime};
@@ -13,7 +14,7 @@ use secmon::crypto::{
     NOISE_HANDSHAKE_TIMEOUT, NOISE_MAXLEN, NOISE_PATTERN, NoiseShared, NoisyStream,
 };
 use secmon::models::node::{NodeDataError, NodeState, TCP_KEEPALIVE_INTERVAL};
-use secmon::models::packet::{Request, Response};
+use secmon::models::packet::Message;
 use secmon::traits::iosered::IOSerialized;
 use secmon::traits::tryclone::TryClone;
 use secmon::utils::watchdog;
@@ -106,7 +107,7 @@ pub fn main() -> Result<()> {
             let NodeConfig {
                 hostname, group, ..
             } = node_config;
-            stream.write(&Response::Connect {
+            stream.write(&Message::Connect {
                 hostname: hostname.clone(),
                 group: group.clone(),
                 reconnect: !first_connect,
@@ -114,11 +115,11 @@ pub fn main() -> Result<()> {
 
             // check ack on connect
             // this is necessary because noise protocol may silently fail a connection
-            let Response::Connect {
+            let Message::Connect {
                 hostname: echo_hostname,
                 group: echo_group,
                 reconnect: echo_reconnect,
-            } = stream.read::<Response>()?
+            } = stream.read::<Message>()?
             else {
                 bail!(
                     "Failed to complete secmon handshake: missing Response::Connect acknowledgment"
@@ -151,10 +152,10 @@ pub fn main() -> Result<()> {
             // everything to be sent to stream should be sent to `sw_s`
             // anything received by `sw_r` is written to `stream`
             // this allows multiple threads to write to stream safely
-            let (sw_s, sw_r) = unbounded::<Response>();
+            let (sw_s, sw_r) = unbounded::<Message>();
 
             // flag for terminating threads when main thread is done
-            let terminate_flag = Arc::new(Mutex::new(false));
+            let terminate_flag = Arc::new(AtomicBool::new(false));
 
             // long-living child processes to be killed on termination
             let child_journalctl = Arc::new(Mutex::new(None));
@@ -165,62 +166,52 @@ pub fn main() -> Result<()> {
                 wg_peers: Err(NodeDataError::Initializing),
             }));
 
-            {
-                // thread that handles stream write
-                // note: `sw_r` is moved here; this is the only stream "writing" thread
-                // note: `terminate_flag` is not needed here because `sw_r` will fail
-                //       when all senders are closed (i.e. state update thread & worker)
-                let mut sw = stream
-                    .try_clone()
-                    .map_err(|e| anyhow!("Unable to clone stream: {e}"))?;
+            // thread that handles stream write
+            // note: `sw_r` is moved here; this is the only stream "writing" thread
+            // note: `terminate_flag` is not needed here because `sw_r` will fail
+            //       when all senders are closed (i.e. state update thread & worker)
+            let mut sw_t = stream
+                .try_clone()
+                .map_err(|e| anyhow!("Unable to clone stream: {e}"))?;
+            s.spawn(move || -> Result<()> {
+                loop {
+                    let data = sw_r.recv()?;
+                    sw_t.write(&data)?;
+                }
+            });
 
-                s.spawn(move || -> Result<()> {
-                    loop {
-                        let data = sw_r.recv()?;
-                        sw.write(&data)?;
-                    }
-                });
-            }
-
-            {
-                // thread that keeps track of node state changes and keep-alive
-                // note: this thread relies on `terminate_flag` for termination
-                // note: this thread does not deal with stream directly
-                let sw_s = sw_s.clone();
-                let terminate_flag = terminate_flag.clone();
-                let node_state_mutex = node_state_mutex.clone();
-
-                s.spawn(move || -> Result<()> {
-                    let mut last_keepalive = SystemTime::now();
-                    loop {
-                        if *terminate_flag.lock().unwrap() {
-                            return Ok(());
-                        }
-
-                        // update node state
-                        let (updated, data) = handler::update_node_state(&node_state_mutex);
-                        if updated {
-                            sw_s.send(Response::NodeUpdate(data))?;
-                        }
-
-                        // handle keep alive
-                        if SystemTime::now() - TCP_KEEPALIVE_INTERVAL >= last_keepalive {
-                            sw_s.send(Response::KeepAlive)?;
-                            last_keepalive = SystemTime::now();
-                        }
-
-                        thread::sleep(Duration::from_secs(1));
+            // thread that keeps track of node state changes and keep-alive
+            // note: this thread relies on `terminate_flag` for termination
+            // note: this thread does not deal with stream directly
+            let sw_s_t = sw_s.clone();
+            let terminate_flag_t = terminate_flag.clone();
+            let node_state_mutex_t = node_state_mutex.clone();
+            s.spawn(move || -> Result<()> {
+                let mut last_keepalive = SystemTime::now();
+                loop {
+                    if terminate_flag_t.load(Ordering::Relaxed) {
+                        return Ok(());
                     }
 
-                    // `sw_s` is dropped when thread terminates on `terminate_flag`
-                });
-            }
+                    // update node state
+                    let (updated, data) = handler::update_node_state(&node_state_mutex_t);
+                    if updated {
+                        sw_s_t.send(Message::NodeUpdate(data))?;
+                    }
 
-            if node_config
-                .resources
-                .iter()
-                .any(|s| matches!(s, NodeResource::Auth))
-            {
+                    // handle keep alive
+                    if SystemTime::now() - TCP_KEEPALIVE_INTERVAL >= last_keepalive {
+                        sw_s_t.send(Message::KeepAlive)?;
+                        last_keepalive = SystemTime::now();
+                    }
+
+                    thread::sleep(Duration::from_secs(1));
+                }
+
+                // `sw_s` is dropped when thread terminates on `terminate_flag`
+            });
+
+            if node_config.resources.contains(&NodeResource::Auth) {
                 // thread that tracks `journalctl` for updates
                 // note: to terminate this thread, set `terminate_flag` to `true`
                 //       and then kill the journalctl child process; killing without
@@ -229,17 +220,16 @@ pub fn main() -> Result<()> {
                 //       of logs are tracked in the future, update the condition of the
                 //       `if` to trigger this code block on other `node_config`; the handler
                 //       for `journalctl` would decide what logs to track based on `node_config`
-                let sw_s = sw_s.clone();
-                let terminate_flag = terminate_flag.clone();
-                let child_opt_mutex = child_journalctl.clone();
-
+                let sw_s_t = sw_s.clone();
+                let terminate_flag_t = terminate_flag.clone();
+                let child_opt_mutex_t = child_journalctl.clone();
                 s.spawn(move || {
                     loop {
-                        if *terminate_flag.lock().unwrap() {
+                        if terminate_flag_t.load(Ordering::Relaxed) {
                             return;
                         }
 
-                        let success = handler::handle_journalctl(&sw_s, &child_opt_mutex);
+                        let success = handler::handle_journalctl(&sw_s_t, &child_opt_mutex_t);
                         if !success {
                             // error is relayed to hub; do not retry on error
                             return;
@@ -248,21 +238,26 @@ pub fn main() -> Result<()> {
                 });
             }
 
-            // main function that handles stream read and hub commands
+            // main function that handles stream read and hub requests
             // note: `stream` and `sw_s` are moved here; this is the only stream "reading" function
             // note: this is a blocking function that terminates on stream close
             let result = move || -> Result<()> {
                 loop {
-                    let command = stream.read::<Request>()?;
-                    println!("Received {command}");
-                    handler::handle_command(&sw_s, &command, &node_state_mutex)?;
+                    let message = stream.read::<Message>()?;
+                    println!("Received {message}");
+                    match message {
+                        Message::Execute { serial, payload } => {
+                            handler::handle_execute(&sw_s, serial, payload)?
+                        }
+                        _ => eprintln!("Ignored {message} from hub"),
+                    }
                 }
 
                 // `sw_s` is dropped when function returns
             }();
 
             // main worker is done, terminate other threads
-            *terminate_flag.lock().unwrap() = true;
+            terminate_flag.store(true, Ordering::Relaxed);
 
             // kill child processes
             #[expect(
@@ -293,8 +288,7 @@ pub fn main() -> Result<()> {
             return Ok(());
         } // otherwise, reconnect
 
-        reconnect_wait += reconnect_wait;
-        reconnect_wait = std::cmp::min(reconnect_wait, Duration::from_secs(16));
+        reconnect_wait = (2 * reconnect_wait).min(Duration::from_secs(16));
         last_connect_successful = false;
         println!("Reconnecting after {}ms...", reconnect_wait.as_millis());
         thread::sleep(reconnect_wait);

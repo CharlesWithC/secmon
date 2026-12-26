@@ -1,172 +1,154 @@
 use serde::{Deserialize, Serialize};
 use std::fmt;
+use std::os::unix::process::ExitStatusExt;
+use std::process::ExitStatus;
 
-use crate::models::node::{NodeState, NodeUpdate};
+use crate::models::node::NodeUpdate;
 
-/// Request sent from hub to node
+/// Message between hub and node.
+///
+/// Type of messages:
+/// - H: hub->node only
+/// - N: node->hub only
+/// - X: hub<->node (i.e. both hub and node may send the message)
 #[derive(Debug, Serialize, Deserialize, Clone)]
-pub enum Request {
-    /// Request current node state
-    ///
-    /// Note: Technically there is no reason to use this request, since hub stores the
-    /// state and client should simply request the data from hub.
-    NodeState,
-
-    /// Execute a preconfigured allowed command
-    ///
-    /// If `stream=false`, then a single `Result` will be responded when command completes.
-    ///
-    /// If `stream=true`, then `ResultStream` will be responded for each line of output, until
-    /// command completes and a non-pending status with empty line data is returned.
-    ///
-    /// Note: `serial` set by client is ignored, as hub tracks serial centrally.
-    Execute {
-        serial: u32,
-        command_label: String,
-        stream: bool,
-    },
-}
-
-impl fmt::Display for Request {
-    fn fmt(&self, f: &mut fmt::Formatter) -> fmt::Result {
-        match self {
-            Self::NodeState => write!(f, "Request::NodeState"),
-            Self::Execute {
-                serial,
-                command_label,
-                stream,
-            } => {
-                write!(
-                    f,
-                    "Request::Execute(serial={serial}, command_label={command_label:?}, stream={stream})",
-                )
-            }
-        }
-    }
-}
-
-/// Response sent from node to hub
-#[derive(Debug, Serialize, Deserialize, Clone)]
-pub enum Response {
-    /// `KeepAlive` acknowledgement
+pub enum Message {
+    /// \[Type: N\] Heartbeat sent every `TCP_KEEPALIVE_INTERVAL`.
     KeepAlive,
 
-    /// Connection establishment
-    ///
-    /// If a node should update its hostname or group, it shall reconnect with new identity.
+    /// \[Type: X\] Handshake when connection is established.
     Connect {
         hostname: String,
         group: Option<String>,
         reconnect: bool,
     },
 
-    /// Full node state of all stored data, in response to `Request::NodeState`.
-    ///
-    /// Note: This may only be requested by `Request::NodeState`.
-    NodeState(NodeState),
-
-    /// Atomic update of node state, including tracked but not stored data
-    ///
-    /// Note: This is sent automatically and may not be requested manually.
+    /// \[Type: N\] Atomic update of changed node state and tracked-only data.
     NodeUpdate(NodeUpdate),
 
-    /// Full result of executing a command, in response to `Request::Execute`.
-    ///
-    /// Note: The result is only returned when the command completes.
-    /// `ResultStatus` should not be `Pending` as streaming is not enabled.
-    Result {
-        serial: u32,
-        status: ResultStatus,
-        output: String,
-    },
+    /// \[Type: H\] Execute a command.
+    Execute { serial: u32, payload: ExecPayload },
 
-    /// Partial result of executing a command, in response to `Request::Execute`.
-    ///
-    /// Note: `ResultStatus` is `Pending` until the command completes, where
-    /// an empty `Line` along with either `Success` or `Failure` is returned.
-    ResultStream {
-        serial: u32,
-        status: ResultStatus,
-        line: String,
-    },
-
-    /// Command has expired before it is sent to node.
-    ///
-    /// Note: This response is produced by hub.
-    CommandExpired,
-
-    /// Node disconnected when command is being executed.
-    ///
-    /// Note: This response is produced by hub.
-    NodeDisconnected,
+    /// \[Type: N\] Partial result of executing a command.
+    ExecUpdate(ExecUpdate),
 }
 
-/// Status of a streamed result
-#[derive(Serialize, Deserialize, Copy, Clone, PartialEq, Eq)]
-pub enum ResultStatus {
-    Pending,
-    Timeout,
-    Success,
-    Failure,
-}
-
-impl fmt::Debug for ResultStatus {
-    fn fmt(&self, f: &mut fmt::Formatter) -> fmt::Result {
-        write!(f, "{:?}", self.to_string())
-    }
-}
-
-impl fmt::Display for ResultStatus {
+impl fmt::Display for Message {
     fn fmt(&self, f: &mut fmt::Formatter) -> fmt::Result {
         match self {
-            Self::Pending => write!(f, "pending"),
-            Self::Timeout => write!(f, "timeout"),
-            Self::Success => write!(f, "success"),
-            Self::Failure => write!(f, "failure"),
-        }
-    }
-}
-
-impl fmt::Display for Response {
-    fn fmt(&self, f: &mut fmt::Formatter) -> fmt::Result {
-        match self {
-            Self::KeepAlive => write!(f, "Response::KeepAlive"),
+            Self::KeepAlive => write!(f, "Message::KeepAlive"),
             Self::Connect {
                 hostname,
                 group,
                 reconnect,
             } => write!(
                 f,
-                "Response::Connect(hostname={hostname:?}, group={group:?}, reconnect={reconnect})"
+                "Message::Connect(hostname={hostname:?}, group={group:?}, reconnect={reconnect})"
             ),
-            Self::NodeState(node_state) => write!(f, "Response::{node_state}",),
-            Self::NodeUpdate(update) => write!(f, "Response::{update}",),
-            Self::Result {
-                serial,
-                status,
-                output,
-            } => {
-                write!(
-                    f,
-                    "Response::Result(serial={serial}, status={status:?}, output={output:?})",
-                )
+            Self::NodeUpdate(update) => write!(f, "Message::{update}"),
+            Self::Execute { serial, payload } => {
+                write!(f, "Message::Execute(serial={serial}, payload={payload})")
             }
-            Self::ResultStream {
-                serial,
-                status,
-                line,
-            } => {
-                write!(
-                    f,
-                    "Response::ResultStream(serial={serial}, status={status:?}, line={line:?})",
-                )
-            }
-            Self::CommandExpired => {
-                write!(f, "Response::CommandExpired")
-            }
-            Self::NodeDisconnected => {
-                write!(f, "Response::NodeDisconnected")
-            }
+            Self::ExecUpdate(update) => write!(f, "Message::{update}"),
+        }
+    }
+}
+
+/// Partial result of executing a command.
+#[derive(Debug, Serialize, Deserialize, Clone)]
+pub struct ExecUpdate {
+    pub serial: u32,
+    pub status: ExecStatus,
+    pub payload: Option<ExecUpdatePayload>,
+}
+
+impl fmt::Display for ExecUpdate {
+    fn fmt(&self, f: &mut fmt::Formatter) -> fmt::Result {
+        write!(
+            f,
+            "ExecUpdate(serial={}, status={:?}, payload={:?})",
+            self.serial, self.status, self.payload
+        )
+    }
+}
+
+/// Payload of `Message::Execute`.
+#[derive(Serialize, Deserialize, Clone)]
+pub enum ExecPayload {
+    /// Label of a whitelisted command.
+    Label(String),
+}
+
+impl fmt::Debug for ExecPayload {
+    fn fmt(&self, f: &mut fmt::Formatter) -> fmt::Result {
+        write!(f, "{:?}", self.to_string())
+    }
+}
+
+impl fmt::Display for ExecPayload {
+    fn fmt(&self, f: &mut fmt::Formatter) -> fmt::Result {
+        match self {
+            Self::Label(data) => write!(f, "{data}"),
+        }
+    }
+}
+
+/// Payload of `Message::ExecUpdate`.
+#[derive(Serialize, Deserialize, Clone)]
+pub enum ExecUpdatePayload {
+    /// A line of output.
+    Line(String),
+    /// Unix process exit code; Used with `ExecStatus::Failure`.
+    ExitCode(i32),
+    /// Unix kill signal; Used with `ExecStatus::Failure`.
+    KillSignal(i32),
+}
+
+impl fmt::Debug for ExecUpdatePayload {
+    fn fmt(&self, f: &mut fmt::Formatter) -> fmt::Result {
+        write!(f, "{:?}", self.to_string())
+    }
+}
+
+impl fmt::Display for ExecUpdatePayload {
+    fn fmt(&self, f: &mut fmt::Formatter) -> fmt::Result {
+        match self {
+            Self::Line(data) => write!(f, "{data}"),
+            Self::ExitCode(code) => write!(f, "Exited with code {code}"),
+            Self::KillSignal(sig) => write!(f, "Killed by {}", ExitStatus::from_raw(*sig)),
+        }
+    }
+}
+
+/// Status of `Message::ExecUpdate`.
+#[derive(Serialize, Deserialize, Copy, Clone, PartialEq, Eq)]
+pub enum ExecStatus {
+    /// Command execution in progress; Expect subsequent updates.
+    Pending,
+    /// Command execution did not finish within time limit.
+    Timeout,
+    /// Command execution completed successfully.
+    Success,
+    /// Command execution failed with an error.
+    Failure,
+    /// Node disconnected during command execution; Only produced by hub daemon.
+    Disconnected,
+}
+
+impl fmt::Debug for ExecStatus {
+    fn fmt(&self, f: &mut fmt::Formatter) -> fmt::Result {
+        write!(f, "{:?}", self.to_string())
+    }
+}
+
+impl fmt::Display for ExecStatus {
+    fn fmt(&self, f: &mut fmt::Formatter) -> fmt::Result {
+        match self {
+            Self::Pending => write!(f, "pending"),
+            Self::Timeout => write!(f, "timeout"),
+            Self::Success => write!(f, "success"),
+            Self::Failure => write!(f, "failure"),
+            Self::Disconnected => write!(f, "disconnected"),
         }
     }
 }

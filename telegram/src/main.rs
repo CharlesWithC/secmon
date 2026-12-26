@@ -62,7 +62,7 @@ fn thread_node_update(send_message: &impl Fn(Option<String>)) -> Result<()> {
     let rx = sub_socket.subscribe()?;
     loop {
         let (serial, data) = rx.recv()?;
-        let nodes = req_socket.find_nodes(serial.to_string())?;
+        let nodes = req_socket.list_nodes(Some(serial.to_string()))?;
         match nodes.iter().find(|node| node.serial == serial) {
             None => eprintln!("Unable to identify node by serial {serial}"),
             Some(node) => {
@@ -85,8 +85,8 @@ fn handle_message(
         // note: label may be empty; that indicates listing nodes
         [query @ ("list" | "-" | _), label @ ..] => {
             let mut nodes = match *query {
-                "list" | "-" => socket.list_nodes()?,
-                query => socket.find_nodes((*query).to_owned())?,
+                "list" | "-" => socket.list_nodes(None)?,
+                query => socket.list_nodes(Some((*query).to_owned()))?,
             };
             if nodes.is_empty() {
                 if query == &"-" {
@@ -115,11 +115,11 @@ fn handle_message(
                 }
 
                 for node in nodes.into_iter().filter(|node| node.connected) {
-                    let result =
-                        socket.execute_blocking(node.serial, command_label.clone(), None)?;
+                    let (status, output) =
+                        socket.execute_blocking(node.serial, command_label.clone())?;
 
                     // note: `_tempdir` is dropped automatically when it's out of scope
-                    let (content, _tempdir, file) = parser::parse_result(&node, &result)?;
+                    let (content, _tempdir, file) = parser::parse_result(&node, status, output)?;
                     match file {
                         None => send_message(Some(content)),
                         Some(file) => send_document(Some(content), file),

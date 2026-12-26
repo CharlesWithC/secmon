@@ -201,7 +201,7 @@ impl Default for NodeConfig {
     }
 }
 
-#[derive(Clone, Deserialize)]
+#[derive(Clone, PartialEq, Eq, Deserialize)]
 #[cfg_attr(feature = "config-serialization", derive(Serialize))]
 #[serde(rename_all = "lowercase")]
 pub enum NodeResource {
@@ -275,9 +275,6 @@ impl Default for NodeNoise {
 #[cfg_attr(feature = "config-serialization", derive(Serialize))]
 #[serde(default, deny_unknown_fields)]
 pub struct ClientConfig {
-    /// Time (in seconds) to wait for node to accept command, before aborting execution. Use 0 to disable.
-    pub node_wait_timeout: u64,
-
     /// Key to order nodes, choose from: serial, address, hostname.
     ///
     /// Note: group takes precedence in ordering, i.e. nodes are sorted by group first, then by the key below;
@@ -309,7 +306,7 @@ pub struct ClientConfig {
     pub group_order_override: HashMap<String, usize>,
 }
 
-#[derive(Debug, Clone, Deserialize)]
+#[derive(Debug, Clone, PartialEq, Eq, Deserialize)]
 #[cfg_attr(feature = "config-serialization", derive(Serialize))]
 #[serde(rename_all = "kebab-case")]
 pub enum NodeOrderKey {
@@ -321,7 +318,6 @@ pub enum NodeOrderKey {
 impl Default for ClientConfig {
     fn default() -> Self {
         Self {
-            node_wait_timeout: 0,
             node_order_key: NodeOrderKey::Hostname,
             node_order_override: HashMap::new(),
             group_order_override: HashMap::new(),

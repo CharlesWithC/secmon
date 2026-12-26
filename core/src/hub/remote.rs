@@ -13,7 +13,7 @@ use secmon::crypto::{
 };
 use secmon::models::hub::{ChannelPacket, CleanupStateMutex, HubStateMutex, Node};
 use secmon::models::node::{NodeDataError, NodeEvent, NodeUpdate, TCP_KEEPALIVE_INTERVAL};
-use secmon::models::packet::{Request, Response};
+use secmon::models::packet::{ExecStatus, ExecUpdate, ExecUpdatePayload, Message};
 use secmon::traits::iosered::IOSerialized;
 use secmon::traits::tryclone::TryClone;
 use secmon::utils::watchdog;
@@ -58,7 +58,7 @@ fn handle_new_node(
         group: group.clone(),
         sessions: Err(NodeDataError::Initializing),
         wg_peers: Err(NodeDataError::Initializing),
-        last_state_update: UNIX_EPOCH,
+        last_update: UNIX_EPOCH,
         connected: true,
         last_keepalive: UNIX_EPOCH,
     };
@@ -121,7 +121,7 @@ fn update_hub_state(
             ( $node:expr, $data:expr, [$( $attr:ident ),*] ) => {
                 $(if let Some($attr) = data.$attr {
                     $node.$attr = $attr;
-                    $node.last_state_update = SystemTime::now();
+                    $node.last_update = SystemTime::now();
                 })*
             }
         }
@@ -243,11 +243,11 @@ fn thread_main(mut stream: TcpStream, hub_state: &HubStateMutex) -> Result<()> {
     let mut stream = NoisyStream { stream, noise };
 
     // secmon handshake
-    let Response::Connect {
+    let Message::Connect {
         hostname,
         group,
         reconnect,
-    } = stream.read::<Response>()?
+    } = stream.read::<Message>()?
     else {
         bail!("Failed to complete secmon handshake: missing Response::Connect");
     };
@@ -279,172 +279,69 @@ fn thread_main(mut stream: TcpStream, hub_state: &HubStateMutex) -> Result<()> {
     }
 
     // ack with node hostname to confirm connection establishment
-    stream.write(&Response::Connect {
+    stream.write(&Message::Connect {
         hostname: hostname.clone(),
         group: group.clone(),
         reconnect,
     })?;
 
     thread::scope(|s| {
-        // note: we spawn the following threads here
-        // 1. handle local commands
-        //    - forward serialized commands to node
-        //    - send non-serialized commands through channel to thread [2]
-        // 2. forward non-serialized commands to node
-        //    - ensure that only one non-serialized command is executed at a time
-        // 3. forward all node response to client
-        // note: the main tcp stream receiver uses a blocking loop, and forwards
-        //       filtered node response through channel to thread [3]
-        // in cleanup when main receiver exits, thread [3] is terminated immediately;
-        // thread [1] is terminated after hub state is updated to drop receiver for client;
-        // thread [2] is terminated after clearing buffer + pinging condvar
-
-        // sender & receiver for stream reader (`sr`)
-        // everything received by stream would be either handled locally or sent to `sr_s`
-        // command handler should use `sr_r` to receive command responses
-        let (sr_s, sr_r) = unbounded::<Response>();
-
         // mutex for tcp stream to prevent race condition on write
-        // i.e. read is exempt, since we only have one blocking loop for read
+        // note: read is exempt, since we only have one blocking loop for read
         let sw = Arc::new(Mutex::new(
             stream
                 .try_clone()
                 .map_err(|e| anyhow!("Unable to clone stream: {e}"))?,
         ));
 
-        // variables to track response forwarding for multiplexed commands
-        // note: currently we only have `NodeState` w/o serial and `Execute` w/ serial
-        //       but the following design allows for additional types of commands, w/ or w/o serial
-        // note: we assume node properly sends response with matching serial
-        // note: as long as a command has serial, we can send it to node, since response must have matching serial
-        //       we allow up to one pending command w/o serial, as we use "existence of serial" in response to identify it
+        // variables to track `Execute`/`ExecUpdate` forwarding for multiplexed commands
+        let (sr_s, sr_r) = unbounded::<ExecUpdate>();
         let mut request_serial: u32 = 0; // increment-only serial
-        // pending serialized responses
-        type PendingResp = Arc<Mutex<HashMap<u32, Sender<Response>>>>;
+        type PendingResp =
+            Arc<Mutex<HashMap<u32, Sender<(ExecStatus, Option<ExecUpdatePayload>)>>>>;
         let pending_resp: PendingResp = Arc::new(Mutex::new(HashMap::new()));
-        // up to one pending non-serialized response
-        type PendingRespNoSerial = Arc<(Mutex<Option<Sender<Response>>>, Condvar)>;
-        let pending_resp_no_serial: PendingRespNoSerial =
-            Arc::new((Mutex::new(None), Condvar::new()));
-        // channel for pending non-serialized commands (aka. pnsc)
-        let (pnsc_s, pnsc_r) = unbounded::<(Request, Sender<Response>, Option<SystemTime>)>();
 
-        // thread that handles local commands, and forwards serialized commands
-        // non-serialized commands are sent to a separate thread for queuing
-        // note: `cmd_receiver` and `pnsc_s` are moved here
+        // thread that receives local `Execute` and forwards to node
+        // note: `cmd_receiver` is moved here
         //       thread is terminated when `cmd_sender` is dropped, at cleanup when tcp stream closes
         let sw_t = sw.clone();
         let pr = pending_resp.clone();
         s.spawn(move || -> Result<()> {
             loop {
-                let (mut command, resp_sender, expire_time) = cmd_receiver.recv()?;
-                match &mut command {
-                    // note: below arm MUST match ALL types of commands with serial
-                    // if a serialized command goes to second arm, then we cannot match
-                    // its response, since node will tag response with serial set by client
-                    Request::Execute { serial, .. } => {
-                        if expire_time.is_some_and(|t| SystemTime::now() > t) {
-                            let _ = resp_sender.send(Response::CommandExpired);
-                            continue;
-                        }
-
-                        // we queue commands with `serial` and handle response in separate thread
-                        // this allows multiplexing parallel commands in one tcp stream
-                        // note: we replace serial with local counter, and ignore client-supplied serial
-                        *serial = request_serial;
-                        pr.lock().unwrap().insert(*serial, resp_sender); // guard dropped at `;`
-                        sw_t.lock().unwrap().write(&command)?;
-
-                        request_serial += 1;
-                    }
-                    // note: this is "second" arm for non-serialized commands
-                    _ => {
-                        // send data to dedicated thread for processing
-                        // so that these commands don't block serialized commands
-                        // note: we use an unbounded channel, so we don't need a separate queue
-                        // note: command expiry is checked when it is taken out of queue
-                        pnsc_s.send((command, resp_sender, expire_time))?;
-                    }
-                }
+                let (payload, resp_sender) = cmd_receiver.recv()?;
+                pr.lock().unwrap().insert(request_serial, resp_sender);
+                sw_t.lock().unwrap().write(&Message::Execute {
+                    serial: request_serial,
+                    payload,
+                })?;
+                request_serial += 1;
             }
         });
 
-        // thread that processes queue for pending non-serialized commands
-        // note: `pnsc_r` is moved here
-        // note: if tcp stream closes, then
-        //       1. the cleanup code clears buffer in `pnsc` channel, clears `prns` lock, and pings `condvar`
-        //       2. which allows this thread to complete a loop, if stuck at lock waiting
-        //       3. which triggers error on `pnsc_r_t.recv()`, since sender is dropped and buffer is cleared
-        let sw_t = sw.clone();
-        let prns = pending_resp_no_serial.clone();
-        let pnsc_r_t = pnsc_r.clone();
-        s.spawn(move || -> Result<()> {
-            loop {
-                // we allow up to one command with no serial
-                // we can identify its response with "existence of serial"
-                let (command, resp_sender, expire_time) = pnsc_r_t.recv()?; // data sent from local command handling thread
-                let (lock, cvar) = &*prns;
-                let mut cur_resp_sender = lock.lock().unwrap();
-                // wait until response for last non-serialized command is finished
-                while !cur_resp_sender.is_none() {
-                    // double check `pending_cmd` as `cvar.wait` is "susceptible to spurious wakeups"
-                    cur_resp_sender = cvar.wait(cur_resp_sender).unwrap();
-                }
-                if expire_time.is_some_and(|t| SystemTime::now() > t) {
-                    let _ = resp_sender.send(Response::CommandExpired);
-                    continue;
-                }
-                // relay command if not expired
-                *cur_resp_sender = Some(resp_sender);
-                sw_t.lock().unwrap().write(&command)?;
-            }
-        });
-
-        // thread that forwards node responses to local clients
+        // thread that receives node `ExecUpdate` and forwards to local
         // note: `sr_r` is moved here
         //       thread is terminated when `sr_s` is dropped, at cleanup when tcp stream closes
-        let prns = pending_resp_no_serial.clone();
         s.spawn(move || -> Result<()> {
             loop {
-                // `sr_r.recv()` should not fail since `sr_s` is managed in this func
-                let resp = sr_r.recv()?;
-                // we check if response is a streaming response
-                let is_streaming = secmon::utils::is_streaming_response(&resp);
-                match &resp {
-                    // serialized response => find sender in `pending_cmds` to forward response
-                    Response::Result { serial, .. } | Response::ResultStream { serial, .. } => {
-                        let serial = *serial; // copy serial so we can consume `resp`
-                        let s = pending_resp.lock().unwrap().get(&serial).cloned(); // guard dropped at `;`
-                        if let Some(resp_sender) = s {
-                            // ignore error on `.send`, so we don't invalidate serial preemptively
-                            // otherwise, the `eprintln!` will be triggered unnecessarily
-                            let _ = resp_sender.send(resp);
-                            if !is_streaming {
-                                pending_resp.lock().unwrap().remove(&serial);
-                            }
-                        } else {
-                            // this should indicate a programming error
-                            // where a streaming response is marked as finished, before it is actually finished
-                            eprintln!(
-                                "Ignored response with invalid serial {serial} from {address}"
-                            );
-                        }
+                let ExecUpdate {
+                    serial,
+                    status,
+                    payload,
+                } = sr_r.recv()?;
+                let s = pending_resp.lock().unwrap().get(&serial).cloned();
+                if let Some(resp_sender) = s {
+                    // ignore error on `.send`, so we don't invalidate serial preemptively
+                    // otherwise, the `eprintln!` will be triggered unnecessarily
+                    let _ = resp_sender.send((status, payload));
+                    if status != ExecStatus::Pending {
+                        pending_resp.lock().unwrap().remove(&serial);
                     }
-                    // non-serialized response => use `pending_resp_no_serial` to forward response
-                    _ => {
-                        let (lock, _) = &*prns;
-                        let s = lock.lock().unwrap().clone(); // guard dropped at `;`
-                        if let Some(resp_sender) = s {
-                            // ignore error on `.send`, so we don't release `prns` preemptively
-                            // otherwise, responses for current request could be tagged to a later request
-                            let _ = resp_sender.send(resp);
-                            if !is_streaming {
-                                let (lock, cvar) = &*prns;
-                                *lock.lock().unwrap() = None;
-                                cvar.notify_one();
-                            }
-                        }
-                    }
+                } else {
+                    // this should indicate a programming error
+                    // where a streaming response is marked as finished, before it is actually finished
+                    eprintln!(
+                        "Ignored Message::ExecUpdate with invalid serial {serial} from {address}"
+                    );
                 }
             }
         });
@@ -454,42 +351,32 @@ fn thread_main(mut stream: TcpStream, hub_state: &HubStateMutex) -> Result<()> {
         // note: this is a blocking function that terminates on stream close
         let result = move || -> Result<()> {
             loop {
-                let resp = stream.read::<Response>()?;
+                let message = stream.read::<Message>()?;
 
-                match resp {
-                    Response::KeepAlive | Response::Connect { .. } => {}
-                    _ => {
-                        println!("{address} ({hostname}) responded {resp}");
-                    }
+                if !matches!(message, Message::KeepAlive) {
+                    println!("{address} ({hostname}) sent {message}");
                 }
 
-                match resp {
-                    Response::KeepAlive => {
+                match message {
+                    Message::KeepAlive => {
                         let data = node_event(NodeEvent::KeepAlive);
                         broadcast_update(serial, &data, hub_state);
                         update_hub_state(serial, &address, &hostname, &group, data, hub_state);
                     }
-                    Response::Connect { .. } => {} // should not occur
-                    Response::NodeUpdate(data) => {
+                    Message::NodeUpdate(data) => {
                         broadcast_update(serial, &data, hub_state);
                         update_hub_state(serial, &address, &hostname, &group, data, hub_state);
                     }
-                    response => {
-                        // broadcast other response directly
-                        sr_s.send(response)?;
+                    Message::ExecUpdate(data) => {
+                        sr_s.send(data)?;
                     }
+                    _ => eprintln!("Ignored {message} from {address}"),
                 }
             }
-        }(); // `sr_s` is dropped here, which terminates command response handling thread
+        }(); // `sr_s` is dropped here, which terminates `ExecUpdate` forwarding thread
 
         broadcast_update(serial, &node_event(NodeEvent::Disconnect), hub_state);
-        handle_stream_close(serial, hub_state); // `cmd_sender` is dropped here, which terminates local command handling thread
-
-        // cleanup to terminate thread that processes non-serialized commands
-        for _ in pnsc_r.iter() {} // clear `pnsc` read buffer; continues when `pnsc_s` is dropped and buffer is empty
-        let (lock, cvar) = &*pending_resp_no_serial;
-        *lock.lock().unwrap() = None;
-        cvar.notify_one(); // clear lock waiting
+        handle_stream_close(serial, hub_state); // `cmd_sender` is dropped here, which terminates `Execute` forwarding thread
 
         result
     })
