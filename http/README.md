@@ -13,21 +13,18 @@ The server binds to `127.0.0.1:9993` by default, but you may change it with conf
 Sample requests:
 
 ```bash
-# subscribe to node updates (websocket)
-curl --no-buffer --include \
-     --header "Connection: Upgrade" \
-     --header "Upgrade: websocket" \
-     --header "Sec-WebSocket-Key: dGhlIHNhbXBsZSBub25jZQ==" \
-     --header "Sec-WebSocket-Version: 13" \
-     --output - \
-     http://localhost:9993/subscribe
+# subscribe to node updates
+curl -i -N ws://localhost:9993/subscribe
 
-# lists all nodes
+# list all nodes
 curl http://localhost:9993/
 
-# queries nodes with "fury"
+# list nodes identified by "fury"
 # note: query string can be serial, address, hostname, or group
 curl http://localhost:9993/fury
+
+# execute command "echo" on node with serial "1"
+curl -i -N ws://localhost:9993/1/execute/echo
 ```
 
 See `secmon-http help` for more information.

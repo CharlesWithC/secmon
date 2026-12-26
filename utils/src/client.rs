@@ -12,6 +12,8 @@ use secmon::models::packet::{ExecPayload, ExecStatus, ExecUpdatePayload};
 use secmon::traits::iosered::IOSerialized;
 use secmon::utils::get_socket_path;
 
+pub type ExecUpdate = Result<(ExecStatus, Option<ExecUpdatePayload>)>;
+
 /// Macro to match pattern and extract values from `ClientResponse`.
 macro_rules! match_and_extract {
     ( $action:expr, $response:expr, $pattern:pat, $return:expr ) => {
@@ -171,28 +173,27 @@ impl ClientSocket {
     /// Executes `command_label` on node identified by `serial`.
     ///
     /// Returns `Receiver<(status, Option<payload>)>` that yields response until request is completed.
-    pub fn execute(
-        &self,
-        node_serial: u32,
-        command_label: String,
-    ) -> Result<Receiver<(ExecStatus, Option<ExecUpdatePayload>)>> {
+    pub fn execute(&self, node_serial: u32, command_label: String) -> Result<Receiver<ExecUpdate>> {
         let raw_rx = self.request(ClientRequest::NodeExecute {
             node_serial,
             payload: ExecPayload::Label(command_label),
         })?;
 
         // thread to unpack `ClientResponse::RawResponse`
-        let (tx, rx) = unbounded::<(ExecStatus, Option<ExecUpdatePayload>)>();
+        let (tx, rx) = unbounded::<ExecUpdate>();
         thread::spawn(move || -> Result<()> {
             loop {
                 let raw_resp = raw_rx.recv()?;
                 match raw_resp {
                     ClientResponse::KeepAlive => {}
                     ClientResponse::NodeExecUpdate { status, payload } => {
-                        let _ = tx.send((status, payload));
+                        let _ = tx.send(Ok((status, payload)));
+                    }
+                    ClientResponse::Error(e) => {
+                        let _ = tx.send(Err(anyhow!(e)));
                     }
                     _ => {
-                        eprintln!("Invalid node response: {raw_resp:?}");
+                        let _ = tx.send(Err(anyhow!("Invalid node response: {raw_resp:?}")));
                     }
                 }
             }
@@ -213,7 +214,7 @@ impl ClientSocket {
         let rx = self.execute(serial, command_label)?;
 
         loop {
-            let (status, payload) = rx.recv()?;
+            let (status, payload) = rx.recv()??;
 
             if let Some(ExecUpdatePayload::Line(s)) = payload {
                 output += s.as_str();

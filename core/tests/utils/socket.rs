@@ -1,11 +1,12 @@
 use anyhow::Result;
 use crossbeam_channel::Receiver;
 use delegate::delegate;
+use std::path::PathBuf;
+use tempfile::{TempDir, tempdir};
+
 use secmon::models::hub as hub_models;
 use secmon::models::packet as packet_models;
 use secmon_utils::client as client_utils;
-use std::path::PathBuf;
-use tempfile::{TempDir, tempdir};
 
 /// Temporary client socket in a temporary directory.
 ///
@@ -27,7 +28,7 @@ impl TempSocket {
             pub fn request(&self, command: hub_models::ClientRequest) -> Result<Receiver<hub_models::ClientResponse>>;
             pub fn request_blocking(&self, command: hub_models::ClientRequest) -> Result<hub_models::ClientResponse>;
             pub fn list_nodes(&self, query: Option<String>) -> Result<Vec<hub_models::Node>>;
-            pub fn execute(&self, serial: u32, command_label: String) -> Result<Receiver<(packet_models::ExecStatus, Option<packet_models::ExecUpdatePayload>)>>;
+            pub fn execute(&self, serial: u32, command_label: String) -> Result<Receiver<client_utils::ExecUpdate>>;
             pub fn execute_blocking(&self, serial: u32, command_label: String) -> Result<(packet_models::ExecStatus, String)>;
         }
     }

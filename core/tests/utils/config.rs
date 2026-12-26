@@ -1,4 +1,5 @@
 use rand::distr::{Alphanumeric, SampleString};
+
 use secmon::config;
 use secmon::crypto::Key;
 use secmon::utils::{gen_keypair, gen_psk};

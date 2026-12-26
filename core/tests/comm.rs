@@ -252,7 +252,7 @@ fn command_handling() -> Result<()> {
     let r2 = socket.execute(serial, COUNT_COMMAND_LABEL.to_owned())?;
     let (s1, p1) = r1.recv_timeout(COUNT_SLEEP_INTERVAL * 2).map_err(|_| {
         anyhow!("client did not receive node response for first command within time limit")
-    })?;
+    })??;
     println!("Got {p1:?} in {}ms", (Instant::now() - st1).as_millis());
     assert!(
         s1 == packet_models::ExecStatus::Pending,
@@ -260,7 +260,7 @@ fn command_handling() -> Result<()> {
     );
     let (s2, p2) = r2.recv_timeout(COUNT_SLEEP_INTERVAL * 2).map_err(|_| {
         anyhow!("client did not receive node response for second command within time limit")
-    })?;
+    })??;
     println!("Got {p2:?} in {}ms", (Instant::now() - st2).as_millis());
     assert!(
         s2 == packet_models::ExecStatus::Pending,
@@ -312,7 +312,7 @@ fn disconnect_handling() -> Result<()> {
     let rx = s.execute(node_serial, COMMAND_LABEL.to_owned())?;
     let (status, payload) = rx.recv_timeout(COUNT_SLEEP_INTERVAL * 2).map_err(|_| {
         anyhow!("client did not receive node response for command within time limit")
-    })?;
+    })??;
     println!("Got {payload:?}");
     assert!(
         status == packet_models::ExecStatus::Pending,
@@ -351,7 +351,7 @@ fn disconnect_handling() -> Result<()> {
     let rx = socket.execute(node_serial, COMMAND_LABEL.to_owned())?;
     let (status, payload) = rx
         .recv_timeout(COUNT_SLEEP_INTERVAL * 2)
-        .map_err(|_| anyhow!("client did not receive node response within time limit"))?;
+        .map_err(|_| anyhow!("client did not receive node response within time limit"))??;
     println!("Got {payload:?}");
     assert!(
         status == packet_models::ExecStatus::Pending,
@@ -363,7 +363,13 @@ fn disconnect_handling() -> Result<()> {
 
     let (ok, wait_time, _) = utils::wait::wait_recv(
         rx,
-        |(status, _)| *status == packet_models::ExecStatus::Disconnected,
+        |resp| {
+            if let Ok((status, _)) = resp {
+                *status == packet_models::ExecStatus::Disconnected
+            } else {
+                false
+            }
+        },
         COUNT_SLEEP_INTERVAL * 2,
     )?;
     assert!(

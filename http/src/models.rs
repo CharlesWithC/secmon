@@ -2,12 +2,6 @@ use serde::Serialize;
 
 use secmon::models::node::NodeUpdate;
 
-/// Error Response
-#[derive(Serialize)]
-pub struct HttpError {
-    pub error: String,
-}
-
 /// Struct for node data update with node serial
 ///
 /// Core packet uses a tuple for this type; for serialization

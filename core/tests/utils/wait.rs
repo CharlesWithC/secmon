@@ -1,9 +1,10 @@
 use anyhow::{Result, anyhow};
 use crossbeam_channel::{Receiver, RecvTimeoutError, unbounded};
-use secmon::models::hub::UNIX_KEEPALIVE_INTERVAL;
 use std::sync::{Arc, Mutex};
 use std::thread;
 use std::time::{Duration, Instant};
+
+use secmon::models::hub::UNIX_KEEPALIVE_INTERVAL;
 
 use crate::utils::child::DaemonChild;
 use crate::utils::{CONNECT_TIMEOUT, DISCONNECT_TIMEOUT, LAUNCH_TIMEOUT, NODE_UPDATE_TIMEOUT};

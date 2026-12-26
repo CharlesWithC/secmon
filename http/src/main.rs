@@ -1,17 +1,17 @@
-use actix_web::{App, Error, HttpRequest, HttpResponse, HttpServer, rt, web};
+use actix_web::{App, HttpServer, web};
 use anyhow::Result;
 use std::env;
 use std::process;
 use std::thread;
 use std::time::Duration;
-use tokio::sync::broadcast::error::RecvError;
-use tokio::sync::broadcast::{self, Sender};
+use tokio::sync::broadcast;
 
 use secmon::GENERIC_OPTIONS;
 use secmon::config::get_config;
 use secmon::utils::{init_from_generic_args, sanitize_generic_args};
 use secmon_utils::client as client_utils;
 
+mod error;
 mod models;
 mod routes;
 use crate::models::BodyNodeUpdate;
@@ -25,39 +25,6 @@ const USAGE: &str = const_format::formatcp!(
 Options:
   {GENERIC_OPTIONS}"
 );
-
-/// Handles websocket that subscribes to node updates.
-async fn handle_subscribe(
-    req: HttpRequest,
-    stream: web::Payload,
-    upd_s_d: web::Data<Sender<BodyNodeUpdate>>,
-) -> Result<HttpResponse, Error> {
-    let (res, mut session, _) = actix_ws::handle(&req, stream)?;
-
-    let mut upd_r = upd_s_d.subscribe();
-
-    rt::spawn(async move {
-        loop {
-            match upd_r.recv().await {
-                Ok(update) => match serde_json::to_string(&update) {
-                    Ok(update_json) => match session.text(update_json).await {
-                        Ok(..) => {}     // all good, keep going
-                        Err(_) => break, // connection closed, break
-                    },
-                    Err(e) => {
-                        eprintln!("Failed to serialize node update to json: {e}");
-                    }
-                },
-                Err(RecvError::Lagged(_)) => {} // ignore; just keep receiving
-                Err(RecvError::Closed) => {
-                    panic!("node update producer closed; this should not happen")
-                }
-            }
-        }
-    });
-
-    Ok(res)
-}
 
 #[actix_web::main]
 async fn main() -> std::io::Result<()> {
@@ -114,9 +81,10 @@ async fn main() -> std::io::Result<()> {
     HttpServer::new(move || {
         App::new()
             .app_data(web::Data::clone(&upd_s_d))
-            .route("/subscribe", web::get().to(handle_subscribe))
-            .service(routes::get_list)
-            .service(routes::get_nodes)
+            .route("/subscribe", web::get().to(routes::ws_subscribe))
+            .service(routes::list_all_nodes)
+            .service(routes::list_nodes)
+            .route("/{node}/execute/{label}", web::get().to(routes::ws_execute))
     })
     .bind((*ip, *port))?
     .run()

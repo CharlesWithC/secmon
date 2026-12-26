@@ -8,6 +8,7 @@ use tempfile::NamedTempFile;
 
 use secmon::config;
 use secmon::models::packet::{ExecStatus, ExecUpdatePayload};
+use secmon_utils::client as client_utils;
 
 use crate::utils::child::DaemonChild;
 
@@ -96,7 +97,7 @@ fn run(
 
     // response receiver + stage of execute
     // stage = 0: requested | 1: received first echo | 2: received second echo | -> drop on success
-    let mut rxs = Vec::<(Receiver<(ExecStatus, Option<ExecUpdatePayload>)>, u32)>::new();
+    let mut rxs = Vec::<(Receiver<client_utils::ExecUpdate>, u32)>::new();
 
     // execute commands
     let nodes = socket.list_nodes(None)?;
@@ -114,6 +115,10 @@ fn run(
                 Ok(resp) => resp,
                 Err(TryRecvError::Disconnected) => panic!("channel should be alive"),
                 Err(TryRecvError::Empty) => continue,
+            };
+
+            let Ok(data) = data else {
+                panic!("error occurred during execute");
             };
 
             match data {
