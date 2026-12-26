@@ -55,23 +55,6 @@ fn build_bot() -> &'static Bot {
     Box::leak(Box::<Bot>::new(bot))
 }
 
-/// Thread to subscribe to hub for node updates, and send update to telegram user.
-fn thread_node_update(send_message: &impl Fn(Option<String>)) -> Result<()> {
-    let req_socket = client_utils::ClientSocket::new()?;
-    let sub_socket = client_utils::ClientSocket::new()?;
-    let rx = sub_socket.subscribe()?;
-    loop {
-        let (serial, data) = rx.recv()?;
-        let nodes = req_socket.list_nodes(Some(serial.to_string()))?;
-        match nodes.iter().find(|node| node.serial == serial) {
-            None => eprintln!("Unable to identify node by serial {serial}"),
-            Some(node) => {
-                send_message(parser::parse_node_update(node, &data));
-            }
-        };
-    }
-}
-
 /// Handles a message from the telegram user.
 fn handle_message(
     socket: &client_utils::ClientSocket,
@@ -171,7 +154,7 @@ fn main() {
                 .build();
             let result = bot_clone.send_message(&params);
             if let Err(e) = result {
-                println!("Failed to send message: {e}");
+                eprintln!("Failed to send message: {e}");
             }
         }
     };
@@ -187,7 +170,7 @@ fn main() {
             .build();
         let result = bot_clone.send_document(&params);
         if let Err(e) = result {
-            println!("Failed to send document: {e}");
+            eprintln!("Failed to send document: {e}");
         }
     };
 
@@ -197,19 +180,35 @@ fn main() {
         thread::spawn(move || {
             // note: this thread does not terminate until main program is terminated
             let mut last_error = String::from("");
+            let mut reconnect_wait = Duration::from_millis(1);
             loop {
-                let result = thread_node_update(&send_message);
-                if let Err(e) = result {
-                    let e_str = format!("{e}");
-                    if last_error != e_str {
-                        // only log error if not the same error
-                        eprintln!("{e_str}");
-                        last_error = e_str;
+                let send_message = send_message.clone();
+                let Err(e) = move |reconnect_wait: &mut Duration| -> Result<!> {
+                    let req_socket = client_utils::ClientSocket::new()?;
+                    let sub_socket = client_utils::ClientSocket::new()?;
+                    let rx = sub_socket.subscribe()?;
+                    *reconnect_wait = Duration::from_millis(1);
+                    loop {
+                        let (serial, data) = rx.recv()?;
+                        let nodes = req_socket.list_nodes(Some(serial.to_string()))?;
+                        match nodes.iter().find(|node| node.serial == serial) {
+                            None => eprintln!("Unable to identify node by serial {serial}"),
+                            Some(node) => {
+                                send_message(parser::parse_node_update(node, &data));
+                            }
+                        };
                     }
+                }(&mut reconnect_wait);
+
+                let e_str = format!("{e}");
+                if last_error != e_str {
+                    // only log error if not the same error
+                    eprintln!("Unable to connect to hub daemon: {e_str}");
+                    last_error = e_str;
                 }
 
-                // retry every 100ms
-                thread::sleep(Duration::from_millis(100));
+                thread::sleep(reconnect_wait);
+                reconnect_wait = (2 * reconnect_wait).min(Duration::from_millis(100));
             }
         });
     }

@@ -26,16 +26,6 @@ Options:
   {GENERIC_OPTIONS}"
 );
 
-/// Subscribes to hub for node updates, then broadcasts updates.
-fn handle_node_update(upd_s: Sender<BodyNodeUpdate>) -> Result<()> {
-    let sub_socket = client_utils::ClientSocket::new()?;
-    let rx = sub_socket.subscribe()?;
-    loop {
-        let (node_serial, data) = rx.recv()?;
-        let _ = upd_s.send(BodyNodeUpdate { node_serial, data });
-    }
-}
-
 /// Handles websocket that subscribes to node updates.
 async fn handle_subscribe(
     req: HttpRequest,
@@ -94,18 +84,27 @@ async fn main() -> std::io::Result<()> {
     let upd_s_t = upd_s.clone();
     thread::spawn(move || {
         let mut last_error = String::new();
-
+        let mut reconnect_wait = Duration::from_millis(1);
         loop {
             let upd_s = upd_s_t.clone();
-            if let Err(e) = handle_node_update(upd_s) {
-                let e_str = format!("{e}");
-                if last_error != e_str {
-                    println!("Unable to connect to hub daemon: {e_str}");
-                    last_error = e_str;
+            let Err(e) = move |reconnect_wait: &mut Duration| -> Result<!> {
+                let sub_socket = client_utils::ClientSocket::new()?;
+                let rx = sub_socket.subscribe()?;
+                *reconnect_wait = Duration::from_millis(1);
+                loop {
+                    let (node_serial, data) = rx.recv()?;
+                    let _ = upd_s.send(BodyNodeUpdate { node_serial, data });
                 }
+            }(&mut reconnect_wait);
+
+            let e_str = format!("{e}");
+            if last_error != e_str {
+                eprintln!("Unable to connect to hub daemon: {e_str}");
+                last_error = e_str;
             }
 
-            thread::sleep(Duration::from_millis(100));
+            thread::sleep(reconnect_wait);
+            reconnect_wait = (2 * reconnect_wait).min(Duration::from_millis(100));
         }
     });
 

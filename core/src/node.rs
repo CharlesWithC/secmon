@@ -29,7 +29,7 @@ use secmon::utils::watchdog;
 pub fn main() -> Result<!> {
     let mut first_connect = true; // only true on first connect
     let mut last_connect_successful = true; // init to true to print first error
-    let mut reconnect_wait = Duration::from_millis(100);
+    let mut reconnect_wait = Duration::from_millis(1);
 
     // thread that handles unix shutdown signals
     let mut signals = Signals::new([SIGTERM, SIGINT])?;
@@ -328,9 +328,9 @@ pub fn main() -> Result<!> {
             std::process::exit(0);
         } // otherwise, reconnect
 
-        reconnect_wait = (2 * reconnect_wait).min(Duration::from_secs(16));
         last_connect_successful = false;
         println!("Reconnecting after {}ms...", reconnect_wait.as_millis());
         thread::sleep(reconnect_wait);
+        reconnect_wait = (2 * reconnect_wait).min(Duration::from_secs(10));
     }
 }

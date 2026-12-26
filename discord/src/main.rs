@@ -31,7 +31,7 @@ fn send_webhook(uri: &String, body: &Webhook) {
     let result = ureq::post(uri).send_json(body);
     match result {
         Ok(_) => {}
-        Err(e) => println!("Failed to send webhook: {e}"),
+        Err(e) => eprintln!("Failed to send webhook: {e}"),
     }
 }
 
@@ -69,11 +69,13 @@ fn main() {
     }
 
     let mut last_error = String::new();
+    let mut reconnect_wait = Duration::from_millis(1);
     loop {
-        if let Err(e) = || -> Result<()> {
+        let Err(e) = |reconnect_wait: &mut Duration| -> Result<!> {
             let req_socket = client_utils::ClientSocket::new()?;
             let sub_socket = client_utils::ClientSocket::new()?;
             let rx = sub_socket.subscribe()?;
+            *reconnect_wait = Duration::from_millis(1);
             loop {
                 let (serial, data) = rx.recv()?;
                 let nodes = req_socket.list_nodes(Some(serial.to_string()))?;
@@ -92,14 +94,15 @@ fn main() {
                     }
                 };
             }
-        }() {
-            let e_str = format!("{e}");
-            if last_error != e_str {
-                println!("Unable to connect to hub daemon: {e_str}");
-                last_error = e_str;
-            }
+        }(&mut reconnect_wait);
+
+        let e_str = format!("{e}");
+        if last_error != e_str {
+            eprintln!("Unable to connect to hub daemon: {e_str}");
+            last_error = e_str;
         }
 
-        thread::sleep(Duration::from_millis(100));
+        thread::sleep(reconnect_wait);
+        reconnect_wait = (2 * reconnect_wait).min(Duration::from_millis(100));
     }
 }
