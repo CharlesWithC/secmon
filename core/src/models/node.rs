@@ -6,6 +6,7 @@ use std::fmt;
 use std::sync::{Arc, Mutex};
 use std::time::{Duration, SystemTime};
 
+use crate::models::packet::ShutdownReason;
 use crate::utils::get_vec_len;
 
 /// Time between `KeepAlive` messages sent to hub.
@@ -43,6 +44,8 @@ pub enum NodeEvent {
     Connect { hostname: String, reconnect: bool },
     /// Node sent a `KeepAlive` message
     KeepAlive,
+    /// Node is shutting down gracefully
+    Shutdown { reason: ShutdownReason },
     /// Node disconnected
     Disconnect,
 }
@@ -55,6 +58,7 @@ impl fmt::Display for NodeEvent {
                 reconnect,
             } => write!(f, "Connect(hostname={hostname:?}, reconnect={reconnect})"),
             Self::KeepAlive => write!(f, "KeepAlive"),
+            Self::Shutdown { reason } => write!(f, "Shutdown(reason={reason})"),
             Self::Disconnect => write!(f, "Disconnect"),
         }
     }

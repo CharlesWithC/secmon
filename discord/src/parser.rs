@@ -100,6 +100,10 @@ pub fn parse_node_update(node: &Node, data: &NodeUpdate) -> Option<Embed> {
                     set_title!("Node reconnected");
                 }
             }
+            NodeEvent::Shutdown { reason } => {
+                ok = true;
+                set_title!(format!("Node is shutting down (`{reason}`)"));
+            }
             NodeEvent::Disconnect => {
                 ok = true;
                 set_title!("Node disconnected");

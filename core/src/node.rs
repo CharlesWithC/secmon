@@ -1,5 +1,9 @@
 use anyhow::{Result, anyhow, bail};
 use crossbeam_channel::{bounded, unbounded};
+use signal_hook::{
+    consts::{SIGINT, SIGTERM},
+    iterator::Signals,
+};
 use std::io::{Read, Write};
 use std::net::{Shutdown, TcpStream};
 use std::sync::atomic::{AtomicBool, Ordering};
@@ -14,7 +18,7 @@ use secmon::crypto::{
     NOISE_HANDSHAKE_TIMEOUT, NOISE_MAXLEN, NOISE_PATTERN, NoiseShared, NoisyStream,
 };
 use secmon::models::node::{NodeDataError, NodeState, TCP_KEEPALIVE_INTERVAL};
-use secmon::models::packet::Message;
+use secmon::models::packet::{Message, ShutdownReason};
 use secmon::traits::iosered::IOSerialized;
 use secmon::traits::tryclone::TryClone;
 use secmon::utils::watchdog;
@@ -26,6 +30,24 @@ pub fn main() -> Result<()> {
     let mut first_connect = true; // only true on first connect
     let mut last_connect_successful = true; // init to true to print first error
     let mut reconnect_wait = Duration::from_millis(100);
+
+    // thread that handles unix shutdown signals
+    let mut signals = Signals::new([SIGTERM, SIGINT])?;
+    let (sigtx, sigrx) = bounded::<ShutdownReason>(1);
+    let exit_flag = Arc::new(AtomicBool::new(false));
+    let exit_flag_t = exit_flag.clone();
+    thread::spawn(move || {
+        if let Some(sig) = signals.forever().next() {
+            let mode = match sig {
+                SIGTERM => ShutdownReason::SIGTERM,
+                SIGINT => ShutdownReason::SIGINT,
+                _ => unreachable!(),
+            };
+            let _ = sigtx.send(mode);
+            exit_flag_t.store(true, Ordering::Relaxed);
+        }
+    });
+
     loop {
         let node_config = get_config!(node);
         let NodeConfig {
@@ -177,12 +199,19 @@ pub fn main() -> Result<()> {
                 loop {
                     let data = sw_r.recv()?;
                     sw_t.write(&data)?;
+
+                    if matches!(data, Message::Shutdown { .. }) {
+                        // shutdown stream on graceful shutdown to trigger cleanup
+                        let _ = sw_t.stream.shutdown(Shutdown::Both);
+                    }
                 }
             });
 
-            // thread that keeps track of node state changes and keep-alive
+            // thread that keeps track of node state changes and keep-alive,
+            // and handles unix termination signals (i.e. gracefully disconnect)
             // note: this thread relies on `terminate_flag` for termination
             // note: this thread does not deal with stream directly
+            let sigrx_t = sigrx.clone();
             let sw_s_t = sw_s.clone();
             let terminate_flag_t = terminate_flag.clone();
             let node_state_mutex_t = node_state_mutex.clone();
@@ -205,7 +234,13 @@ pub fn main() -> Result<()> {
                         last_keepalive = SystemTime::now();
                     }
 
-                    thread::sleep(Duration::from_secs(1));
+                    // sleep, and while sleeping, check shutdown signal
+                    // note: we don't use condvar here because we want reliable wake-up
+                    // i.e. we want to reliably wait 1sec between iterations
+                    if let Ok(reason) = sigrx_t.recv_timeout(Duration::from_secs(1)) {
+                        sw_s_t.send(Message::Shutdown { reason })?;
+                        return Ok(());
+                    }
                 }
 
                 // `sw_s` is dropped when thread terminates on `terminate_flag`
@@ -274,6 +309,11 @@ pub fn main() -> Result<()> {
             // directly relay result
             result
         });
+
+        if exit_flag.load(Ordering::Relaxed) {
+            println!("Received shutdown signal, exiting gracefully...");
+            return Ok(());
+        }
 
         if let Err(e) = result {
             if !node_config.reconnect {

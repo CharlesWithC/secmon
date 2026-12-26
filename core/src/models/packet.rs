@@ -23,6 +23,9 @@ pub enum Message {
         reconnect: bool,
     },
 
+    /// \[Type: N\] Node is shutting down gracefully.
+    Shutdown { reason: ShutdownReason },
+
     /// \[Type: N\] Atomic update of changed node state and tracked-only data.
     NodeUpdate(NodeUpdate),
 
@@ -45,11 +48,28 @@ impl fmt::Display for Message {
                 f,
                 "Message::Connect(hostname={hostname:?}, group={group:?}, reconnect={reconnect})"
             ),
+            Self::Shutdown { reason } => write!(f, "Message::Shutdown(reason={reason})"),
             Self::NodeUpdate(update) => write!(f, "Message::{update}"),
             Self::Execute { serial, payload } => {
                 write!(f, "Message::Execute(serial={serial}, payload={payload})")
             }
             Self::ExecUpdate(update) => write!(f, "Message::{update}"),
+        }
+    }
+}
+
+/// Reason of graceful shutdown.
+#[derive(Debug, Serialize, Deserialize, Clone, PartialEq, Eq)]
+pub enum ShutdownReason {
+    SIGTERM,
+    SIGINT,
+}
+
+impl fmt::Display for ShutdownReason {
+    fn fmt(&self, f: &mut fmt::Formatter) -> fmt::Result {
+        match self {
+            Self::SIGTERM => write!(f, "SIGTERM"),
+            Self::SIGINT => write!(f, "SIGINT"),
         }
     }
 }

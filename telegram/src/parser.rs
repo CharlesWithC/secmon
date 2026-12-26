@@ -83,6 +83,10 @@ pub fn parse_node_update(node: &Node, data: &NodeUpdate) -> Option<String> {
                     result += "Node reconnected.\n";
                 }
             }
+            NodeEvent::Shutdown { reason } => {
+                ok = true;
+                result += format!("Node is shutting down (<code>{reason}</code>).\n").as_str();
+            }
             NodeEvent::Disconnect => {
                 ok = true;
                 result += "Node disconnected.\n";

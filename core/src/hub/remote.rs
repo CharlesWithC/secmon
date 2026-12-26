@@ -129,13 +129,8 @@ fn update_hub_state(
         let node = &mut nodes[index].0;
         update_node!(node, data, [sessions, wg_peers]);
 
-        if let Some(event) = data.event {
-            match event {
-                NodeEvent::Connect { .. } | NodeEvent::Disconnect => {} // should not occur
-                NodeEvent::KeepAlive => {
-                    node.last_keepalive = SystemTime::now();
-                }
-            }
+        if let Some(NodeEvent::KeepAlive) = data.event {
+            node.last_keepalive = SystemTime::now();
         }
 
         None
@@ -362,6 +357,10 @@ fn thread_main(mut stream: TcpStream, hub_state: &HubStateMutex) -> Result<()> {
                         let data = node_event(NodeEvent::KeepAlive);
                         broadcast_update(serial, &data, hub_state);
                         update_hub_state(serial, &address, &hostname, &group, data, hub_state);
+                    }
+                    Message::Shutdown { reason } => {
+                        let data = node_event(NodeEvent::Shutdown { reason });
+                        broadcast_update(serial, &data, hub_state);
                     }
                     Message::NodeUpdate(data) => {
                         broadcast_update(serial, &data, hub_state);
