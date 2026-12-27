@@ -1,6 +1,4 @@
 use anyhow::Result;
-use std::env;
-use std::process;
 use std::thread;
 use std::time::Duration;
 
@@ -36,19 +34,19 @@ fn send_webhook(uri: &String, body: &Webhook) {
 }
 
 fn main() {
-    let args: Vec<String> = env::args().collect();
+    let args: Vec<String> = std::env::args().collect();
     let sanitized_args = sanitize_generic_args(&args);
     if sanitized_args.len() == 2 && sanitized_args[1] == "help" {
         println!("{USAGE}");
-        process::exit(0);
+        std::process::exit(0);
     } else if sanitized_args.len() != 1 && sanitized_args[1] != "test" {
         eprintln!("Unrecognized command: {}\n\n{USAGE}", sanitized_args[1]);
-        process::exit(1);
+        std::process::exit(1);
     }
 
     init_from_generic_args(&args, &CONFIG).unwrap_or_else(|e| {
         eprintln!("{e}");
-        process::exit(1);
+        std::process::exit(1);
     });
     let DiscordConfig {
         webhook,
@@ -65,7 +63,7 @@ fn main() {
             }],
         };
         send_webhook(webhook, &body);
-        process::exit(0);
+        std::process::exit(0);
     }
 
     let mut last_error = String::new();

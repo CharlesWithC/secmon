@@ -1,6 +1,5 @@
 use anyhow::{Result, anyhow, bail};
-use chrono::DateTime;
-use chrono::offset::Local;
+use chrono::{DateTime, offset::Local};
 use colored::Colorize;
 use std::os::unix::net::UnixStream;
 

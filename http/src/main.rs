@@ -1,7 +1,5 @@
 use actix_web::{App, HttpServer, web};
 use anyhow::Result;
-use std::env;
-use std::process;
 use std::thread;
 use std::time::Duration;
 use tokio::sync::broadcast;
@@ -11,11 +9,12 @@ use secmon::config::get_config;
 use secmon::utils::{init_from_generic_args, sanitize_generic_args};
 use secmon_utils::client as client_utils;
 
+mod config;
 mod error;
 mod models;
 mod routes;
+use crate::config::{CONFIG, HttpConfig};
 use crate::models::BodyNodeUpdate;
-use secmon_http::config::{CONFIG, HttpConfig};
 
 const USAGE: &str = const_format::formatcp!(
     "Usage:
@@ -28,19 +27,19 @@ Options:
 
 #[actix_web::main]
 async fn main() -> std::io::Result<()> {
-    let args: Vec<String> = env::args().collect();
+    let args: Vec<String> = std::env::args().collect();
     let sanitized_args = sanitize_generic_args(&args);
     if sanitized_args.len() == 2 && sanitized_args[1] == "help" {
         println!("{USAGE}");
-        process::exit(0);
+        std::process::exit(0);
     } else if sanitized_args.len() != 1 {
         eprintln!("Unrecognized command: {}\n\n{USAGE}", sanitized_args[1]);
-        process::exit(1);
+        std::process::exit(1);
     }
 
     init_from_generic_args(&args, &CONFIG).unwrap_or_else(|e| {
         eprintln!("{e}");
-        process::exit(1);
+        std::process::exit(1);
     });
     let HttpConfig {
         bind_ip: ip,

@@ -8,8 +8,8 @@ use std::io::{self, BufRead};
 use std::path::Path;
 use std::str::FromStr;
 use std::sync::OnceLock;
+use std::thread;
 use std::time::Duration;
-use std::{env, process, thread};
 use uzers::get_current_uid;
 
 use crate::config::{ClientConfig, NodeOrderKey};
@@ -51,7 +51,7 @@ pub fn get_env_var<T: FromStr + ToString>(
     key: &str,
     default: Option<T>,
 ) -> Result<Option<T>, <T as FromStr>::Err> {
-    match env::var(key) {
+    match std::env::var(key) {
         Ok(val) => match val.parse::<T>() {
             Ok(parsed) => Ok(Some(parsed)),
             Err(e) => Err(e),
@@ -73,11 +73,11 @@ where
     get_env_var(key, default)
         .unwrap_or_else(|e| {
             eprintln!("Failed to parse {key}: {:?}", e);
-            process::exit(1);
+            std::process::exit(1);
         })
         .unwrap_or_else(|| {
             eprintln!("Missing env var: {key}");
-            process::exit(1);
+            std::process::exit(1);
         })
 }
 
@@ -238,7 +238,7 @@ pub fn sanitize_generic_args(args: &[String]) -> Vec<String> {
                 // `-` could be mean "all nodes", thus ignore
                 if a.starts_with("-") && a != "-" {
                     println!("Invalid argument: {a:?}");
-                    process::exit(1);
+                    std::process::exit(1);
                 }
                 true
             }

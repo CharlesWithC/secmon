@@ -1,6 +1,5 @@
 use actix_web::{Error, HttpRequest, HttpResponse, Responder, Result, get, rt, web};
-use tokio::sync::broadcast::Sender;
-use tokio::sync::broadcast::error::RecvError;
+use tokio::sync::broadcast::{Sender, error::RecvError};
 
 use secmon_utils::client as client_utils;
 

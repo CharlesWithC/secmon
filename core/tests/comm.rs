@@ -1,8 +1,9 @@
 use anyhow::{Result, anyhow};
 use std::collections::HashMap;
+use std::fs;
 use std::io::Write;
+use std::thread;
 use std::time::{Duration, Instant};
-use std::{fs, thread};
 use tempfile::NamedTempFile;
 
 use secmon::models::hub as hub_models;
@@ -279,7 +280,7 @@ fn disconnect_handling() -> Result<()> {
     const COMMAND_LABEL: &str = "count-and-flag";
     const FLAG_CONTENT: &str = "ok";
     const COUNT_ITERS: u32 = 10;
-    const COUNT_SLEEP_INTERVAL: Duration = Duration::from_millis(10);
+    const COUNT_SLEEP_INTERVAL: Duration = Duration::from_millis(50);
 
     let mut script_file = NamedTempFile::new()?;
     let flag_file = NamedTempFile::new()?;
@@ -374,9 +375,12 @@ fn disconnect_handling() -> Result<()> {
     )?;
     assert!(
         ok,
-        "client did not receive NodeDisconnected within time limit"
+        "client did not receive ExecStatus::Disconnected within time limit"
     );
-    println!("Got NodeDisconnected in {}ms", wait_time.as_millis());
+    println!(
+        "Got ExecStatus::Disconnected in {}ms",
+        wait_time.as_millis()
+    );
 
     Ok(())
 }

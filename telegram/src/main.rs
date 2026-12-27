@@ -1,15 +1,15 @@
 use anyhow::Result;
 use chrono_tz::Tz;
-use frankenstein::client_ureq::Bot;
-use frankenstein::input_file::InputFile;
-use frankenstein::methods::{GetUpdatesParams, SendDocumentParams, SendMessageParams};
-use frankenstein::types::AllowedUpdate;
-use frankenstein::updates::UpdateContent;
-use frankenstein::ureq;
-use frankenstein::{ParseMode, TelegramApi};
-use std::env;
+use frankenstein::{
+    ParseMode, TelegramApi,
+    client_ureq::Bot,
+    input_file::InputFile,
+    methods::{GetUpdatesParams, SendDocumentParams, SendMessageParams},
+    types::AllowedUpdate,
+    updates::UpdateContent,
+    ureq,
+};
 use std::path::PathBuf;
-use std::process;
 use std::thread;
 use std::time::Duration;
 
@@ -118,19 +118,19 @@ fn handle_message(
 }
 
 fn main() {
-    let args: Vec<String> = env::args().collect();
+    let args: Vec<String> = std::env::args().collect();
     let sanitized_args = sanitize_generic_args(&args);
     if sanitized_args.len() == 2 && sanitized_args[1] == "help" {
         println!("{USAGE}");
-        process::exit(0);
+        std::process::exit(0);
     } else if sanitized_args.len() != 1 {
         eprintln!("Unrecognized command: {}\n\n{USAGE}", sanitized_args[1]);
-        process::exit(1);
+        std::process::exit(1);
     }
 
     init_from_generic_args(&args, &CONFIG).unwrap_or_else(|e| {
         eprintln!("{e}");
-        process::exit(1);
+        std::process::exit(1);
     });
 
     let TelegramConfig {

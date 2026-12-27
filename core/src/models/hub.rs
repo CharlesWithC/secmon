@@ -1,5 +1,4 @@
-use chrono::DateTime;
-use chrono::offset::Utc;
+use chrono::{DateTime, offset::Utc};
 use crossbeam_channel::Sender;
 use serde::{Deserialize, Serialize};
 use std::fmt;

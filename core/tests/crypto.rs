@@ -1,7 +1,7 @@
-use std::collections::HashMap;
-use std::{thread, time::Duration};
-
 use anyhow::{Result, anyhow};
+use std::collections::HashMap;
+use std::thread;
+use std::time::Duration;
 
 use crate::utils::child::DaemonChild;
 use crate::utils::{CONNECT_TIMEOUT, DISCONNECT_TIMEOUT};

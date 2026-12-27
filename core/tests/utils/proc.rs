@@ -1,6 +1,6 @@
 use anyhow::Result;
 use std::fs;
-use std::io::{self};
+use std::io;
 use std::time::Duration;
 
 use crate::utils;

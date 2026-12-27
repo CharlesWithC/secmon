@@ -1,6 +1,5 @@
 use anyhow::{Result, anyhow, bail};
 use crossbeam_channel::{Receiver, unbounded};
-use secmon::models::node::NodeUpdate;
 use std::os::unix::net::UnixStream;
 use std::sync::{Arc, Mutex};
 use std::thread;
@@ -8,6 +7,7 @@ use std::thread;
 use secmon::models::hub::{
     ClientRequest, ClientResponse, ClientResponseError, Node, UNIX_KEEPALIVE_INTERVAL,
 };
+use secmon::models::node::NodeUpdate;
 use secmon::models::packet::{ExecPayload, ExecStatus, ExecUpdatePayload};
 use secmon::traits::iosered::IOSerialized;
 use secmon::utils::get_socket_path;

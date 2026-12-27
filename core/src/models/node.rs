@@ -1,6 +1,5 @@
 use anyhow::Result;
-use chrono::DateTime;
-use chrono::offset::Utc;
+use chrono::{DateTime, offset::Utc};
 use serde::{Deserialize, Serialize};
 use std::fmt;
 use std::sync::{Arc, Mutex};

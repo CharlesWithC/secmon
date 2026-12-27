@@ -1,6 +1,5 @@
 use anyhow::{Result, anyhow, bail};
 use std::fs;
-use std::{env, process};
 
 mod hub;
 mod node;
@@ -169,13 +168,13 @@ fn handle_features() {
         println!("{}", "FAULT INJECTION CONFIGURATION:".yellow().bold());
         if let Err(e) = fault::parse_fault_config() {
             eprintln!("{e}");
-            process::exit(1);
+            std::process::exit(1);
         };
     }
 }
 
 fn main() {
-    let args: Vec<String> = env::args().collect();
+    let args: Vec<String> = std::env::args().collect();
     let sanitized_args = sanitize_generic_args(&args);
 
     #[cfg(any(feature = "frequent-keepalive", feature = "fault-injection"))]
@@ -183,29 +182,29 @@ fn main() {
 
     if args.len() < 2 {
         println!("{USAGE}");
-        process::exit(1);
+        std::process::exit(1);
     }
 
     match handle_simple_command(&sanitized_args) {
         Ok(true) => {
-            process::exit(0);
+            std::process::exit(0);
         }
         Err(e) => {
             eprintln!("{e}");
-            process::exit(1);
+            std::process::exit(1);
         }
         _ => {} // not a simple command! keep going!
     }
 
     if let Err(e) = init_from_generic_args(&args, &CONFIG) {
         eprintln!("{e}");
-        process::exit(1);
+        std::process::exit(1);
     };
 
     if let Err(e) = launch(&sanitized_args) {
         eprintln!("{e}");
-        process::exit(1);
+        std::process::exit(1);
     } else {
-        process::exit(0);
+        std::process::exit(0);
     }
 }
