@@ -7,7 +7,7 @@ use std::time::Duration;
 use tempfile::NamedTempFile;
 
 use secmon::config;
-use secmon::models::packet::{ExecStatus, ExecUpdatePayload};
+use secmon::models::packet::{ExecPayload, ExecStatus, ExecUpdatePayload};
 use secmon_utils::client as client_utils;
 
 use crate::utils::child::DaemonChild;
@@ -103,7 +103,7 @@ fn run(
     let nodes = socket.list_nodes(None)?;
     for node in nodes {
         for _ in 0..case.execs {
-            let rx = socket.execute(node.serial, COMMAND_LABEL.to_owned())?;
+            let rx = socket.execute(node.serial, ExecPayload::Label(COMMAND_LABEL.to_owned()))?;
             rxs.push((rx, 0));
         }
     }

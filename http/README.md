@@ -23,7 +23,7 @@ curl http://localhost:9993/
 # note: query string can be serial, address, hostname, or group
 curl http://localhost:9993/fury
 
-# execute command "echo" on node with serial "1"
+# execute command with label "echo" on node with serial "1"
 curl -i -N ws://localhost:9993/1/execute/echo
 ```
 

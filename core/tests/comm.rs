@@ -172,7 +172,10 @@ fn network_framing() -> Result<()> {
 
         // execute command
         println!("Executing command {COMMAND_LABEL:?} (large single-line output)");
-        let (status, output) = socket.execute_blocking(serial, COMMAND_LABEL.to_owned())?;
+        let (status, output) = socket.execute_blocking(
+            serial,
+            packet_models::ExecPayload::Label(COMMAND_LABEL.to_owned()),
+        )?;
         assert!(
             status == packet_models::ExecStatus::Success
                 && output.find(&format!(";{COUNT_TO}")).is_some(),
@@ -228,7 +231,10 @@ fn command_handling() -> Result<()> {
 
     // test `ALLOWED_COMMAND_LABEL` command (in allowlist)
     println!("Executing command {ALLOWED_COMMAND_LABEL:?} (in allowlist)");
-    let (status, output) = socket.execute_blocking(serial, ALLOWED_COMMAND_LABEL.to_owned())?;
+    let (status, output) = socket.execute_blocking(
+        serial,
+        packet_models::ExecPayload::Label(ALLOWED_COMMAND_LABEL.to_owned()),
+    )?;
     println!("Got {output:?}");
     assert!(
         status == packet_models::ExecStatus::Success && output == ALLOWED_COMMAND_OUTPUT,
@@ -237,7 +243,10 @@ fn command_handling() -> Result<()> {
 
     // test `RANDOM_COMMAND_LABEL` command (not in allowlist)
     println!("Executing command {RANDOM_COMMAND_LABEL:?} (not in allowlist)");
-    let (status, output) = socket.execute_blocking(serial, RANDOM_COMMAND_LABEL.to_owned())?;
+    let (status, output) = socket.execute_blocking(
+        serial,
+        packet_models::ExecPayload::Label(RANDOM_COMMAND_LABEL.to_owned()),
+    )?;
     println!("Got {output:?}");
     assert!(
         status == packet_models::ExecStatus::Failure
@@ -248,9 +257,15 @@ fn command_handling() -> Result<()> {
     // test serialized command execution
     println!("Executing command {COUNT_COMMAND_LABEL:?} twice");
     let st1 = Instant::now();
-    let r1 = socket.execute(serial, COUNT_COMMAND_LABEL.to_owned())?;
+    let r1 = socket.execute(
+        serial,
+        packet_models::ExecPayload::Label(COUNT_COMMAND_LABEL.to_owned()),
+    )?;
     let st2 = Instant::now();
-    let r2 = socket.execute(serial, COUNT_COMMAND_LABEL.to_owned())?;
+    let r2 = socket.execute(
+        serial,
+        packet_models::ExecPayload::Label(COUNT_COMMAND_LABEL.to_owned()),
+    )?;
     let (s1, p1) = r1.recv_timeout(COUNT_SLEEP_INTERVAL * 2).map_err(|_| {
         anyhow!("client did not receive node response for first command within time limit")
     })??;
@@ -310,7 +325,10 @@ fn disconnect_handling() -> Result<()> {
     // test client disconnect during command execution
     println!("Executing command {COMMAND_LABEL:?}");
     let mut s = client_utils::ClientSocket::from_path(socket_path.clone())?;
-    let rx = s.execute(node_serial, COMMAND_LABEL.to_owned())?;
+    let rx = s.execute(
+        node_serial,
+        packet_models::ExecPayload::Label(COMMAND_LABEL.to_owned()),
+    )?;
     let (status, payload) = rx.recv_timeout(COUNT_SLEEP_INTERVAL * 2).map_err(|_| {
         anyhow!("client did not receive node response for command within time limit")
     })??;
@@ -349,7 +367,10 @@ fn disconnect_handling() -> Result<()> {
 
     // test node disconnect during command execution
     println!("Executing command {COMMAND_LABEL:?}");
-    let rx = socket.execute(node_serial, COMMAND_LABEL.to_owned())?;
+    let rx = socket.execute(
+        node_serial,
+        packet_models::ExecPayload::Label(COMMAND_LABEL.to_owned()),
+    )?;
     let (status, payload) = rx
         .recv_timeout(COUNT_SLEEP_INTERVAL * 2)
         .map_err(|_| anyhow!("client did not receive node response within time limit"))??;

@@ -15,6 +15,7 @@ use std::time::Duration;
 
 use secmon::GENERIC_OPTIONS;
 use secmon::config::get_config;
+use secmon::models::packet::ExecPayload;
 use secmon::utils::{init_from_generic_args, sanitize_generic_args, sort_nodes};
 use secmon_utils::client as client_utils;
 
@@ -98,8 +99,8 @@ fn handle_message(
                 }
 
                 for node in nodes.into_iter().filter(|node| node.connected) {
-                    let (status, output) =
-                        socket.execute_blocking(node.serial, command_label.clone())?;
+                    let (status, output) = socket
+                        .execute_blocking(node.serial, ExecPayload::Label(command_label.clone()))?;
 
                     // note: `_tempdir` is dropped automatically when it's out of scope
                     let (content, _tempdir, file) = parser::parse_result(&node, status, output)?;

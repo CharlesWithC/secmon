@@ -170,13 +170,13 @@ impl ClientSocket {
         Ok(nodes)
     }
 
-    /// Executes `command_label` on node identified by `serial`.
+    /// Executes `payload` on node identified by `node_serial`.
     ///
     /// Returns `Receiver<(status, Option<payload>)>` that yields response until request is completed.
-    pub fn execute(&self, node_serial: u32, command_label: String) -> Result<Receiver<ExecUpdate>> {
+    pub fn execute(&self, node_serial: u32, payload: ExecPayload) -> Result<Receiver<ExecUpdate>> {
         let raw_rx = self.request(ClientRequest::NodeExecute {
             node_serial,
-            payload: ExecPayload::Label(command_label),
+            payload,
         })?;
 
         // thread to unpack `ClientResponse::RawResponse`
@@ -202,16 +202,17 @@ impl ClientSocket {
         Ok(rx)
     }
 
-    /// Executes `command` on node identified by `serial`.
+    /// Executes `payload` on node identified by `node_serial`.
     ///
-    /// Returns `(status, output)` with combined string payload, discarding none-string payload.
+    /// Returns `(status, output)` where `status` is the first non-pending status, and
+    /// `output` is aggregated from `ExecUpdatePayload::Line`. Non-`Line` payload is discarded.
     pub fn execute_blocking(
         &self,
         serial: u32,
-        command_label: String,
+        payload: ExecPayload,
     ) -> Result<(ExecStatus, String)> {
         let mut output: String = String::new();
-        let rx = self.execute(serial, command_label)?;
+        let rx = self.execute(serial, payload)?;
 
         loop {
             let (status, payload) = rx.recv()??;

@@ -1,6 +1,7 @@
 use actix_web::{Error, HttpRequest, HttpResponse, Responder, Result, get, rt, web};
 use tokio::sync::broadcast::{Sender, error::RecvError};
 
+use secmon::models::packet::ExecPayload;
 use secmon_utils::client as client_utils;
 
 use crate::error::internal_server_error;
@@ -63,7 +64,7 @@ pub async fn ws_execute(
     let socket = client_utils::ClientSocket::new().map_err(internal_server_error)?;
     let (node_serial, command_label) = path.into_inner();
     let rx = socket
-        .execute(node_serial, command_label)
+        .execute(node_serial, ExecPayload::Label(command_label))
         .map_err(internal_server_error)?;
 
     rt::spawn(async move {
